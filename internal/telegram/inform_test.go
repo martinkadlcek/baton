@@ -56,7 +56,7 @@ func TestInformKindsSwitchesAndCoalescing(t *testing.T) {
 	t0 := time.Now()
 	inf.Tick(t0) // primes after the old event
 
-	rec(t, e, "run_review", p.ID, "T-1 Fix the card ready for review ($0.21, run r-1)")
+	rec(t, e, "run_failed", p.ID, "T-1 Fix the card: gate failed ($0.21, run r-1)")
 	rec(t, e, "run_failed", p.ID, "T-2 no commit on branch (run r-2)")
 	rec(t, e, "item_added", p.ID, "D-4 Which database?")
 	rec(t, e, "item_added", p.ID, "T-9 an ordinary new task")
@@ -73,7 +73,7 @@ func TestInformKindsSwitchesAndCoalescing(t *testing.T) {
 		t.Fatalf("messages = %d, want one coalesced message: %q", len(got), got)
 	}
 	m := got[0]
-	for _, want := range []string{"Ready for review: alpha T-1 Fix the card", "Run blocked or failed: alpha T-2 no commit on branch", "Decision waits for you: alpha D-4 Which database?", "Mac command merge: merged baton/T-3-x"} {
+	for _, want := range []string{"Run blocked or failed: alpha T-1 Fix the card", "Run blocked or failed: alpha T-2 no commit on branch", "Decision waits for you: alpha D-4 Which database?", "Mac command merge: merged baton/T-3-x"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("message lacks %q:\n%s", want, m)
 		}
@@ -93,17 +93,17 @@ func TestInformKindsSwitchesAndCoalescing(t *testing.T) {
 	}
 
 	// Switches: a kind turned off is silent; the master switch silences everything.
-	if err := SetKind(e.db, KindReview, false); err != nil {
+	if err := SetKind(e.db, KindBlocked, false); err != nil {
 		t.Fatal(err)
 	}
-	rec(t, e, "run_review", p.ID, "T-5 quiet ready for review ($0.10, run r-5)")
+	rec(t, e, "run_failed", p.ID, "T-5 quiet (run r-5)")
 	inf.Tick(t0.Add(50 * time.Second))
 	inf.Tick(t0.Add(70 * time.Second))
 	if len(o.all()) != 1 {
 		t.Fatalf("a switched-off kind was sent: %q", o.all())
 	}
 	inf.Enabled = func() bool { return false }
-	rec(t, e, "run_failed", p.ID, "T-6 silent (run r-6)")
+	rec(t, e, "item_added", p.ID, "D-6 silent")
 	inf.Tick(t0.Add(80 * time.Second))
 	inf.Tick(t0.Add(100 * time.Second))
 	if len(o.all()) != 1 {
@@ -125,7 +125,7 @@ func TestInformRateLimit(t *testing.T) {
 	inf.Tick(t0)
 	at := t0
 	for i := 1; i <= 5; i++ {
-		rec(t, e, "run_review", p.ID, fmt.Sprintf("T-%d item ready for review ($0.10, run r-%d)", i, i))
+		rec(t, e, "run_failed", p.ID, fmt.Sprintf("T-%d item (run r-%d)", i, i))
 		at = at.Add(30 * time.Second)
 		inf.Tick(at)
 		at = at.Add(20 * time.Second)
@@ -155,11 +155,11 @@ func TestInformRateLimit(t *testing.T) {
 	inf2 := newInformer(e2, o2)
 	inf2.MaxPerHour = 1
 	inf2.Tick(t0)
-	rec(t, e2, "run_review", p2.ID, "T-1 first ready for review")
+	rec(t, e2, "run_failed", p2.ID, "T-1 first")
 	inf2.Tick(t0.Add(time.Second))
 	inf2.Tick(t0.Add(12 * time.Second)) // the one message of the hour
 	for i := 0; i < 40; i++ {
-		rec(t, e2, "run_review", p2.ID, fmt.Sprintf("T-%d flood", 100+i))
+		rec(t, e2, "run_failed", p2.ID, fmt.Sprintf("T-%d flood", 100+i))
 	}
 	inf2.Tick(t0.Add(30 * time.Second))
 	inf2.Tick(t0.Add(70 * time.Minute))
@@ -215,7 +215,7 @@ func TestInformWorkProjectsAreNotNamed(t *testing.T) {
 	inf := newInformer(e, o)
 	t0 := time.Now()
 	inf.Tick(t0)
-	rec(t, e, "run_review", p.ID, "T-1 secret title ready for review ($0.10, run r-1)")
+	rec(t, e, "run_failed", p.ID, "T-1 secret title (run r-1)")
 	inf.Tick(t0.Add(time.Second))
 	inf.Tick(t0.Add(12 * time.Second))
 	got := o.all()
@@ -232,12 +232,12 @@ func TestInformCursorSurvivesARestart(t *testing.T) {
 	inf := newInformer(e, o)
 	t0 := time.Now()
 	inf.Tick(t0)
-	rec(t, e, "run_review", p.ID, "T-1 one ready for review ($0.10, run r-1)")
+	rec(t, e, "run_failed", p.ID, "T-1 one (run r-1)")
 	inf.Tick(t0.Add(time.Second))
 	if settings.Get(e.db, keyCursor, "") == "" {
 		t.Fatal("cursor not stored")
 	}
-	rec(t, e, "run_review", p.ID, "T-2 two ready for review ($0.10, run r-2)") // while the server is down
+	rec(t, e, "run_failed", p.ID, "T-2 two (run r-2)") // while the server is down
 	inf2 := newInformer(e, o)
 	inf2.Tick(t0.Add(2 * time.Second))
 	inf2.Tick(t0.Add(13 * time.Second))

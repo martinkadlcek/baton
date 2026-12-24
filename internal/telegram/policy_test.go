@@ -126,21 +126,21 @@ func TestInformerPolicies(t *testing.T) {
 			e.satMac("dev1", "priv", "Priv", "private", true, "T-1", "x")
 			inf := &Informer{DB: e.db, Pol: pol, Log: e.log}
 
-			got := inf.describe(events.Event{ProjectID: work.ID, Text: "T-1 secret title ready for review ($0.10, run r-1)"}, false)
+			got := inf.describe(events.Event{ProjectID: work.ID, Text: "T-1 secret title ready for review ($0.10, run r-1)"})
 			if got != "a work project T-1" {
 				t.Errorf("work project event = %q", got)
 			}
-			got = inf.describe(events.Event{ProjectID: priv.ID, Text: "T-2 fine title ready for review ($0.10, run r-2)"}, false)
+			got = inf.describe(events.Event{ProjectID: priv.ID, Text: "T-2 fine title ready for review ($0.10, run r-2)"})
 			if !strings.HasPrefix(got, "beta T-2 fine title") {
 				t.Errorf("private project event = %q", got)
 			}
 			for _, s := range c.hidden {
-				if got := inf.describe(events.Event{ProjectID: priv.ID, Text: "T-3 " + s + " blocked"}, false); strings.Contains(got, s) || !strings.Contains(got, "(hidden)") {
+				if got := inf.describe(events.Event{ProjectID: priv.ID, Text: "T-3 " + s + " blocked"}); strings.Contains(got, s) || !strings.Contains(got, "(hidden)") {
 					t.Errorf("event mentioning %q = %q", s, got)
 				}
 			}
 			for _, s := range c.visible {
-				if got := inf.describe(events.Event{ProjectID: priv.ID, Text: "T-4 " + s + " blocked"}, false); !strings.Contains(got, s) {
+				if got := inf.describe(events.Event{ProjectID: priv.ID, Text: "T-4 " + s + " blocked"}); !strings.Contains(got, s) {
 					t.Errorf("event mentioning %q = %q", s, got)
 				}
 			}
@@ -242,7 +242,7 @@ func TestZeroPolicyFailsClosed(t *testing.T) {
 	p := e.project("alpha")
 	e.satMac("dev1", "priv", "Priv", "private", true, "T-1", "x")
 	inf := &Informer{DB: e.db, Log: e.log} // no Pol
-	if got := inf.describe(events.Event{ProjectID: p.ID, Text: "T-1 secret title ready"}, false); got != "a work project T-1" {
+	if got := inf.describe(events.Event{ProjectID: p.ID, Text: "T-1 secret title ready"}); got != "a work project T-1" {
 		t.Errorf("event = %q", got)
 	}
 	if got := inf.commandLine("dev1", "dev1/priv", "merge", "merged x"); got != "Mac command merge for a work project: done" {

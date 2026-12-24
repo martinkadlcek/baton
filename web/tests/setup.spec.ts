@@ -217,7 +217,7 @@ test("another notification channel: set up from its own card, only sends", async
   await page.goto(`${FRESH}#/setup`);
   const step = page.locator('[data-step="notify"]');
   await step.getByTestId("step-action").click();
-  for (const name of ["telegram", "discord", "slack", "ntfy", "matrix", "webhook"]) {
+  for (const name of ["telegram", "discord", "slack", "mattermost", "ntfy", "gotify", "matrix", "webhook"]) {
     await expect(step.getByRole("article", { name: `${name} connector` })).toBeVisible();
   }
   const discord = step.getByRole("article", { name: "discord connector" });

@@ -39,7 +39,7 @@ test("Telegram card: ignored counter and one switch per notification kind", asyn
   }
   // T-66: a Mac command that worked is off by default
   await expect(tg.getByTestId("telegram-notify-command_done")).not.toBeChecked();
-  await expect(panel).toContainText("A run is ready for review");
+  await expect(panel).toContainText("Runs ready for review, as one summary");
   await expect(panel).toContainText("A Mac command failed or was refused");
   await tg.getByTestId("telegram-notify-command").uncheck();
   await expect(tg.getByTestId("telegram-notify-command")).not.toBeChecked();

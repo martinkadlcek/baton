@@ -2,6 +2,7 @@ package routines
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,8 +34,11 @@ type digestFacts struct {
 	// OldDecisions are decisions open longer than oldDecision, oldest first, each "<project> <id>
 	// <title>: <recommendation>"; Link is where the owner answers them ("" without a public host).
 	OldDecisions []string
-	oldN         int
-	Link         string
+	// Planned is how many tasks the plan routines filed in the last 24 h; OwnerTasks how many Ready tasks
+	// wait for the owner (#needs-owner: no agent starts or merges them alone). Hidden projects are left out.
+	Planned, OwnerTasks int
+	oldN                int
+	Link                string
 }
 
 // oldDecision is how long a decision waits before the digest names it with its recommendation.
@@ -187,6 +191,22 @@ func (s *Service) collectDigest(now time.Time) (digestFacts, error) {
 	}
 	_ = rows.Close()
 
+	planned, err := plannedTasks(s.DB, now.Add(-24*time.Hour))
+	if err != nil {
+		return f, err
+	}
+	for pid, n := range planned {
+		if p, ok := names[pid]; ok && !s.Cfg.Policy().Hidden(p.Profile, p.Name) {
+			f.Planned += n
+		}
+	}
+	ready, _ := actions.List(ps, backlog.Ready)
+	for _, r := range ready {
+		if slices.ContainsFunc(r.Item.Tags, backlog.IsNeedsTag) && !s.Cfg.Policy().Hidden(r.Project.Profile, r.Project.Name) {
+			f.OwnerTasks++
+		}
+	}
+
 	f.SpentUSD, _ = dispatch.SpentToday(s.DB, now)
 	if s.Spent != nil {
 		f.SpentUSD = s.Spent(now)
@@ -260,6 +280,12 @@ func (f digestFacts) Text() string {
 	fmt.Fprintf(&b, "Review %d, blocked %d, failed runs (24 h) %d, open decisions %d\n", f.reviewN, f.blockedN, f.failedN, f.decisionsN)
 	if f.HiddenItems+f.HiddenFailed > 0 {
 		fmt.Fprintf(&b, "Other projects: %d item(s) to look at, %d failed run(s), no details\n", f.HiddenItems, f.HiddenFailed)
+	}
+	if f.Planned > 0 {
+		fmt.Fprintf(&b, "New tasks from plan routines (24 h): %d\n", f.Planned)
+	}
+	if f.OwnerTasks > 0 {
+		fmt.Fprintf(&b, "Tasks that need you: %d\n", f.OwnerTasks)
 	}
 	fmt.Fprintf(&b, "Spent today: $%.2f of $%.2f\n", f.SpentUSD, f.BudgetUSD)
 	if len(f.Alerts) == 0 {

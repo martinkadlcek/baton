@@ -26,12 +26,12 @@ const sendTimeout = 10 * time.Second
 // Channel delivers messages to one service besides Telegram. It only sends: nothing that arrives there
 // is ever read, so no channel can start, approve or change work.
 type Channel struct {
-	// Kind is the connector kind: discord, slack, ntfy, matrix or webhook.
+	// Kind is the connector kind: one of ChannelKinds.
 	Kind string
-	// Secret is what lets Baton post: the webhook URL (discord, slack, webhook), the topic URL (ntfy) or
-	// the access token (matrix). It never appears in an error.
+	// Secret is what lets Baton post: the webhook URL (discord, slack, mattermost, webhook), the topic
+	// URL (ntfy) or the token (matrix, gotify). It never appears in an error.
 	Secret string
-	// URL is the homeserver and Room the room id (matrix only).
+	// URL is the server (matrix, gotify) and Room the room id (matrix only).
 	URL, Room string
 	// Host is the only link target a message may carry (see Telegram.Host).
 	Host string
@@ -39,10 +39,16 @@ type Channel struct {
 }
 
 // ChannelKinds are the kinds Channel knows, in display order.
-var ChannelKinds = []string{"discord", "slack", "ntfy", "matrix", "webhook"}
+var ChannelKinds = []string{"discord", "slack", "mattermost", "ntfy", "gotify", "matrix", "webhook"}
 
 // slackEscape keeps text literal in Slack: "<!channel>" and links are written with these characters.
 var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// mattermostText puts text in a code block, the one place where Mattermost neither notifies "@channel" or
+// a person nor renders links and markup. Without backticks in the text nothing can close the block early.
+func mattermostText(text string) string {
+	return "```\n" + strings.ReplaceAll(text, "`", "'") + "\n```"
+}
 
 // request builds the call that delivers text. id names the message: Matrix drops a repeat with the same id.
 func (c Channel) request(ctx context.Context, id, text string) (*http.Request, error) {
@@ -54,6 +60,13 @@ func (c Channel) request(ctx context.Context, id, text string) (*http.Request, e
 			"flags": 1 << 2} // SUPPRESS_EMBEDS
 	case "slack":
 		payload = map[string]any{"text": slackEscape.Replace(text), "mrkdwn": false, "unfurl_links": false, "unfurl_media": false}
+	case "mattermost":
+		payload = map[string]any{"text": mattermostText(text)}
+	case "gotify":
+		target = strings.TrimRight(c.URL, "/") + "/message"
+		header["X-Gotify-Key"] = c.Secret
+		payload = map[string]any{"message": text, "priority": 5, // 5: the app makes a sound
+			"extras": map[string]any{"client::display": map[string]any{"contentType": "text/plain"}}}
 	case "ntfy": // the body is the message as it is
 	case "matrix":
 		target = strings.TrimRight(c.URL, "/") + "/_matrix/client/v3/rooms/" + url.PathEscape(c.Room) + "/send/m.room.message/" + id

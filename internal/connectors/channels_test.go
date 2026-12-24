@@ -20,6 +20,12 @@ func TestChannelAddresses(t *testing.T) {
 		{"discord", "https://example.com/api/webhooks/1/abc", false},
 		{"slack", "https://hooks.slack.com/services/T/B/x", true},
 		{"slack", "http://hooks.slack.com/services/T/B/x", false},
+		{"mattermost", "https://chat.example.com/hooks/abc123", true},
+		{"mattermost", "https://example.com/mattermost/hooks/abc123", true},
+		{"mattermost", "https://chat.example.com/hooks/", false},
+		{"mattermost", "https://chat.example.com/api/v4/posts", false},
+		{"mattermost", "http://chat.example.com/hooks/abc123", false},
+		{"mattermost", "https://user:pw@chat.example.com/hooks/abc123", false},
 		{"ntfy", "https://ntfy.sh/my-topic", true},
 		{"ntfy", "https://ntfy.sh/", false},
 		{"ntfy", "https://ntfy.sh/a/b", false},
@@ -90,6 +96,43 @@ func TestMatrixChannel(t *testing.T) {
 		if got := len(r.Channels("")) == 1; got != tc.on {
 			t.Errorf("%s %s: on = %v", tc.server, tc.room, got)
 		}
+	}
+}
+
+// A Gotify token goes only to the https server it was pasted for.
+func TestGotifyChannel(t *testing.T) {
+	r, _, _, c := newReg(t)
+	for _, tc := range []struct {
+		server string
+		on     bool
+	}{
+		{"https://push.example.com/gotify", true},
+		{"http://127.0.0.1:8080", true},
+		{"http://push.example.com", false},
+	} {
+		if err := r.Configure("gotify", map[string]string{"server": tc.server}); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Set("gotify-token", "tok")
+		if got := len(r.Channels("")) == 1; got != tc.on {
+			t.Errorf("%s: on = %v", tc.server, got)
+		}
+	}
+	for _, bad := range []string{"https://user:pw@push.example.com", "https://push.example.com/message?token=abc", "https://push.example.com/#abc"} {
+		if err := r.Configure("gotify", map[string]string{"server": bad}); err == nil || strings.Contains(err.Error(), "abc") || strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: err = %v, want it refused without its text", bad, err)
+		}
+	}
+	if err := r.Configure("gotify", map[string]string{"server": "https://push.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	var alerts []string
+	r.Alert = func(title, _ string) { alerts = append(alerts, title) }
+	if err := r.ConfigureAs("gotify", map[string]string{"server": "https://push.example.com/"}, "me"); err != nil || !c.Has("gotify-token") || len(alerts) != 0 {
+		t.Fatalf("a trailing slash: err %v, token kept %v, alerts %v", err, c.Has("gotify-token"), alerts)
+	}
+	if err := r.ConfigureAs("gotify", map[string]string{"server": "https://evil.example.net"}, "me"); err != nil || c.Has("gotify-token") || len(alerts) == 0 {
+		t.Fatalf("a new server: err %v, token kept %v, alerts %v", err, c.Has("gotify-token"), alerts)
 	}
 }
 

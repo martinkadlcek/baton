@@ -14,7 +14,7 @@ import (
 )
 
 type seenRequest struct {
-	method, path, auth, body string
+	method, path, auth, key, body string
 }
 
 func channelServer(t *testing.T, code int) (*httptest.Server, *seenRequest) {
@@ -22,7 +22,7 @@ func channelServer(t *testing.T, code int) (*httptest.Server, *seenRequest) {
 	got := &seenRequest{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		*got = seenRequest{r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), string(b)}
+		*got = seenRequest{r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), r.Header.Get("X-Gotify-Key"), string(b)}
 		if code == http.StatusFound {
 			w.Header().Set("Location", "/elsewhere")
 		}
@@ -34,7 +34,7 @@ func channelServer(t *testing.T, code int) (*httptest.Server, *seenRequest) {
 }
 
 func TestChannelRequests(t *testing.T) {
-	const text = "<!channel> @everyone *hi*"
+	const text = "<!channel> @everyone *hi* ```"
 	for _, tc := range []struct {
 		kind  string
 		check func(t *testing.T, got seenRequest, m map[string]any)
@@ -48,6 +48,20 @@ func TestChannelRequests(t *testing.T) {
 		{"slack", func(t *testing.T, _ seenRequest, m map[string]any) {
 			if s := m["text"].(string); strings.Contains(s, "<!") || !strings.Contains(s, "&lt;!channel&gt;") || m["mrkdwn"] != false {
 				t.Errorf("payload %v", m)
+			}
+		}},
+		{"mattermost", func(t *testing.T, _ seenRequest, m map[string]any) {
+			// One code block around everything: nothing in the text can close it.
+			s, _ := m["text"].(string)
+			if in, ok := strings.CutPrefix(s, "```\n"); !ok || strings.Count(s, "`") != 6 || !strings.HasSuffix(in, "@everyone *hi* '''\n```") {
+				t.Errorf("payload %v", m)
+			}
+		}},
+		{"gotify", func(t *testing.T, got seenRequest, m map[string]any) {
+			extras, _ := m["extras"].(map[string]any)
+			display, _ := extras["client::display"].(map[string]any)
+			if got.path != "/base/message" || got.key != "tok" || m["message"] != "Run ready\n"+text || display["contentType"] != "text/plain" {
+				t.Errorf("request %+v", got)
 			}
 		}},
 		{"ntfy", func(t *testing.T, got seenRequest, _ map[string]any) {
@@ -73,6 +87,9 @@ func TestChannelRequests(t *testing.T) {
 			if tc.kind == "matrix" {
 				c = Channel{Kind: "matrix", Secret: "tok", URL: srv.URL, Room: "!room:example.com"}
 			}
+			if tc.kind == "gotify" {
+				c = Channel{Kind: "gotify", Secret: "tok", URL: srv.URL + "/base/"}
+			}
 			if err := c.Send("Run ready", text); err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +102,7 @@ func TestChannelRequests(t *testing.T) {
 			tc.check(t, *got, m)
 		})
 	}
-	if len(ChannelKinds) != 5 {
+	if len(ChannelKinds) != 7 {
 		t.Error("a new kind needs a case here")
 	}
 }

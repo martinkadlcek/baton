@@ -636,7 +636,7 @@ protection on the new repo is only checked (the bot is not admin): the card warn
 
 ## Other notification channels (server role)
 
-Besides Telegram, Baton can send its messages to Discord, Slack, ntfy, Matrix and any address that takes a JSON POST
+Besides Telegram, Baton can send its messages to Discord, Slack, Mattermost, ntfy, Gotify, Matrix and any address that takes a JSON POST
 (Home Assistant, n8n, a script of yours). Set up as many as you like in Setup; each has its own card with the steps and
 a test button. They get the notifications Telegram gets, security alerts included, so use private channels; the switches
 on the Telegram card and `/quiet` apply to them too. Answers to questions you ask in Telegram stay there, and so do its
@@ -685,9 +685,10 @@ goes without its text (it may name paths), which the browser shows.
   started on its own when the conversation (since `/new` or the last filed card; `/add` reads only its own title), the message or the task names `#security`
   or `#prod`: it is held and carries that tag. Agents are allowed or held per project, or for several selected
   projects at once, in the Projects view (**Allow agents** / **Hold agents**; allowing needs the passkey session too).
-- Baton informs the chat when a run is ready for review (not where auto-merge decides), a run is blocked or failed, a
-  new decision waits, or a Mac command failed (a command that worked only when you turn that switch on). Routine runs
-  are not announced one by one. Each kind has a switch on the card and `/notify <kind> on|off`; at most 20 messages an
+- Baton tells the chat at once when a run is blocked or failed, a new decision waits, or a Mac command failed (a command
+  that worked only when you turn that switch on). Runs ready for review (not where auto-merge decides) and proposed
+  lessons come as one summary, half an hour after the last one or two hours after the first. Tasks that plan routines
+  file are counted in the daily digest, not announced. Each kind has a switch on the card and `/notify <kind> on|off`; at most 20 messages an
   hour, a burst is one message. Auto-merges arrive as one summary per 30 minutes (`[telegram] merge_report_minutes`)
   with a Revert button per merge, so a Revert from Telegram is possible only once the summary arrives (up to the
   window after the merge); Revert in the browser's Autopilot view works at once.

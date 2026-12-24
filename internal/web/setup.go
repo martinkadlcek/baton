@@ -118,7 +118,7 @@ func (s *Server) serverSteps(ctx context.Context) []setupStep {
 		"Agents read the project's brain note; Syncthing keeps the vault in step with your computer."))
 	steps = append(steps, s.devicesStep())
 	steps = append(steps, s.protectionStep())
-	steps = append(steps, connectorStep("notify", "Notifications (Telegram, Discord, Slack, ntfy, Matrix, webhook)", false, conns,
+	steps = append(steps, connectorStep("notify", "Notifications (Telegram, Discord, Slack, Mattermost, ntfy, Gotify, Matrix, webhook)", false, conns,
 		append([]string{"telegram"}, notify.ChannelKinds...), true,
 		"A message when a run waits for review or a decision waits for you."))
 	steps = append(steps, connectorStep("backup", "Encrypted backups", false, conns, []string{"backup"}, false,

@@ -13,7 +13,7 @@ agreed issue.
    sets a timeout, refuses redirects and keeps the address out of errors.
 2. `internal/connectors/channels.go`: the kind is registered from `ChannelKinds`. By default its secret is the address it
    posts to; check that address in `channelURLCheck` when the service has a fixed host. A channel with a token and
-   settings follows `matrix`.
+   settings follows `gotify` (and names its server in `tokenServerKey`, so a token never goes to a new server).
 3. `internal/connectors/guides.go`: the card's title, purpose and steps, as short as you can make them.
 4. `web/src/mockSetup.ts`: the same card for the mock UI.
 5. Tests: a case in `internal/notify/channels_test.go` (what is sent) and in `internal/connectors/channels_test.go`

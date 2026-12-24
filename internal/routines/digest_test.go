@@ -7,6 +7,7 @@ import (
 
 	"baton/internal/alerts"
 	"baton/internal/dispatch"
+	"baton/internal/projects"
 )
 
 func (f *fixture) insertRun(id, projectID, item, state string, started time.Time, usd float64) {
@@ -32,6 +33,16 @@ func TestDigestContent(t *testing.T) {
 		{a.Path, "Needs decision", "- [ ] D-1 Which way?"}, {n.Path, "In review", "- [ ] T-9 A secret Yonder thing size:s"}} {
 		insertItem(t, tc.p, tc.section, tc.item)
 	}
+	insertItem(t, a.Path, "Ready", "- [ ] T-7 Change the lockfile size:s #needs-owner #held")
+	insertItem(t, n.Path, "Ready", "- [ ] T-8 Hidden one size:s #needs-owner")
+	for _, p := range []projects.Project{a, n} {
+		r := f.create(f.plan(p))
+		// started before the last digest, ended after it
+		if _, err := f.db.Exec(`INSERT INTO routine_runs (routine_id, state, origin, started, ended, filed) VALUES (?, 'done', 'schedule', ?, ?, ?)`,
+			r.ID, f.clock.Add(-24*time.Hour-time.Minute).Unix(), f.clock.Add(-23*time.Hour).Unix(), "T-7 One\nT-8 Two"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.insertRun("r-1", a.ID, "T-5", dispatch.StateFailed, f.clock.Add(-2*time.Hour), 1.5)
 	f.insertRun("r-2", a.ID, "T-4", dispatch.StateFailed, f.clock.Add(-30*time.Hour), 1) // older than 24 h
 	f.insertRun("r-3", n.ID, "T-9", dispatch.StateFailed, f.clock.Add(-1*time.Hour), 2)
@@ -49,7 +60,7 @@ func TestDigestContent(t *testing.T) {
 	text := facts.Text()
 	for _, want := range []string{"Daily digest 2026-12-21", "Review 1, blocked 1, failed runs (24 h) 1, open decisions 1", "Review: alpha T-5", "Blocked: alpha T-6",
 		"Failed: alpha T-5", "Decisions: alpha D-1", "Other projects: 1 item(s) to look at, 1 failed run(s), no details",
-		"Spent today: $", "Alerts: 1 (disk)", "Mac: online"} {
+		"New tasks from plan routines (24 h): 2\n", "Tasks that need you: 1\n", "Spent today: $", "Alerts: 1 (disk)", "Mac: online"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("digest lacks %q:\n%s", want, text)
 		}

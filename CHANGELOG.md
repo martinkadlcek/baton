@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Notification channels Mattermost and Gotify.
+
+### Changed
+
+- Fewer messages in Telegram and the other channels: runs ready for review and proposed lessons come as one summary
+  (half an hour after the last one, two hours after the first at most), and a plan routine that filed tasks no longer
+  sends a message; the daily digest counts those tasks and the ones that need you. Failures and other decisions are still told at once.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

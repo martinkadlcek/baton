@@ -65,12 +65,15 @@ func TestInformQuietRules(t *testing.T) {
 	inf.Tick(t0.Add(time.Second))
 	inf.Tick(t0.Add(20 * time.Second))
 	got := strings.Join(o.all(), "\n---\n")
-	for _, want := range []string{"Ready for review: alpha T-2 Manual one", "Mac command merge: error", "Mac command home_preview: refused"} {
+	if b := inf.batch; len(b.Review) != 1 || b.Review["alpha"] != 1 {
+		t.Errorf("waiting for the summary: %+v, want alpha's one run", b)
+	}
+	for _, want := range []string{"Mac command merge: error", "Mac command home_preview: refused"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	for _, not := range []string{"Auto one", "R-review", "R-24", "merged baton/T-3-x"} {
+	for _, not := range []string{"Auto one", "Manual one", "R-review", "R-24", "merged baton/T-3-x"} {
 		if strings.Contains(got, not) {
 			t.Errorf("announced %q:\n%s", not, got)
 		}

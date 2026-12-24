@@ -96,8 +96,8 @@ func TestPlanFilesTasks(t *testing.T) {
 	if items[0].ID != "T-1" || items[0].Status != backlog.Ready {
 		t.Errorf("the existing task changed: %+v", items[0])
 	}
-	if msgs := f.sent.all(); len(msgs) != 1 || !strings.Contains(msgs[0], "filed 2 task(s)") || !strings.Contains(msgs[0], "https://baton.example.invalid/routines") {
-		t.Errorf("messages = %v", msgs)
+	if msgs := f.sent.all(); len(msgs) != 0 {
+		t.Errorf("a plan that worked sent %v, want nothing (the digest counts its tasks)", msgs)
 	}
 }
 

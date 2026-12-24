@@ -235,6 +235,26 @@ func recentFiledTitles(db *state.DB, projectID string, since time.Time) []string
 	return out
 }
 
+// plannedTasks counts, by project id, the tasks plan routines filed in firings that ended since a time
+// ("T-12 Title" per line in filed).
+func plannedTasks(db *state.DB, since time.Time) (map[string]int, error) {
+	rows, err := db.Query(`SELECT r.project_id, rr.filed FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id
+		WHERE r.kind = ? AND rr.ended >= ? AND rr.filed != ''`, KindPlan, since.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var pid, filed string
+		if err := rows.Scan(&pid, &filed); err != nil {
+			return nil, err
+		}
+		out[pid] += 1 + strings.Count(filed, "\n")
+	}
+	return out, rows.Err()
+}
+
 // List returns every routine (the built-in ones first, then by id) for readers outside the routine
 // service: the Telegram facts.
 func List(db *state.DB) ([]Routine, error) { return listRoutines(db) }

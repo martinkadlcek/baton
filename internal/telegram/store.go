@@ -24,7 +24,9 @@ const (
 	keyQuietUntil  = "telegram_quiet_until"
 	// keyQuietMissed counts what a quiet held back (JSON quietMissed), summed up when it ends.
 	keyQuietMissed = "telegram_quiet_missed"
-	keyMergeQueue  = "telegram_merge_pending"
+	// keyBatch holds the finished runs and lessons that wait for one summary (JSON batch).
+	keyBatch      = "telegram_batch"
+	keyMergeQueue = "telegram_merge_pending"
 	// keyMergeQueueUnreadable keeps a stored merge queue that could not be read, before a new one replaces it.
 	keyMergeQueueUnreadable = keyMergeQueue + "_unreadable"
 )
@@ -45,7 +47,7 @@ var Kinds = []string{KindReview, KindBlocked, KindDecision, KindCommand, KindCom
 
 // KindLabels are the words the card shows.
 var KindLabels = map[string]string{
-	KindReview:      "A run is ready for review (not when auto-merge decides)",
+	KindReview:      "Runs ready for review, as one summary (not when auto-merge decides)",
 	KindBlocked:     "A run is blocked or failed",
 	KindDecision:    "A new decision waits for you",
 	KindCommand:     "A Mac command failed or was refused",

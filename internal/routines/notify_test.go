@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"baton/internal/dispatch"
 	"baton/internal/notify"
@@ -136,34 +135,34 @@ func TestNoLinkWhenNoPublicHost(t *testing.T) {
 	_ = context.Background
 }
 
-// T-66: while the owner muted the chat, a plan routine's "filed tasks" message is not sent (the tasks
-// are on the Board); a report still is.
-func TestMutedChatSkipsPlanMessages(t *testing.T) {
+// A plan that filed tasks sends no message of its own (every project's plan runs in the morning): the
+// digest counts the tasks. A report and a plan that failed are still told.
+func TestPlansAreCountedInTheDigestNotAnnounced(t *testing.T) {
 	f := newFixture(t)
 	p := f.repo("alpha", "private")
 	pl := f.create(f.plan(p))
 	rep := f.create(f.report(p))
-	f.svc.Muted = func(time.Time) bool { return true }
+	answer := "```json\n{\"tasks\":[{\"title\":\"A task\"},{\"title\":\"Another one\"}]}\n```"
 	f.run.fn = func(job dispatch.RoutineJob) (dispatch.RoutineResult, error) {
 		if job.RoutineID == pl.ID {
-			return done(job, 0.1, "```json\n{\"tasks\":[{\"title\":\"A task\"}]}\n```"), nil
+			return done(job, 0.1, answer), nil
 		}
 		return done(job, 0.1, "a report"), nil
 	}
 	fire(t, f, pl)
 	if msgs := f.sent.all(); len(msgs) != 0 {
-		t.Fatalf("muted plan sent %v", msgs)
+		t.Fatalf("a plan sent %v", msgs)
+	}
+	if d := f.svc.runDigest(Routine{}); !strings.Contains(d.Result, "New tasks from plan routines (24 h): 2\n") {
+		t.Errorf("digest:\n%s", d.Result)
 	}
 	fire(t, f, rep)
 	if msgs := f.sent.all(); len(msgs) != 1 || !strings.Contains(msgs[0], "report ready: a report") {
-		t.Fatalf("report while muted = %v", msgs)
+		t.Fatalf("report = %v", msgs)
 	}
-	f.svc.Muted = func(time.Time) bool { return false }
-	f.run.fn = func(job dispatch.RoutineJob) (dispatch.RoutineResult, error) {
-		return done(job, 0.1, "```json\n{\"tasks\":[{\"title\":\"Another task\"}]}\n```"), nil
-	}
+	answer = "no list"
 	fire(t, f, pl)
-	if msgs := f.sent.all(); len(msgs) != 2 || !strings.Contains(msgs[1], "filed 1 task(s)") {
-		t.Fatalf("plan after the quiet = %v", msgs)
+	if msgs := f.sent.all(); len(msgs) != 2 || !strings.Contains(msgs[1], "failed") {
+		t.Fatalf("a failed plan = %v", msgs)
 	}
 }

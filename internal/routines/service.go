@@ -40,10 +40,6 @@ type Service struct {
 	// already limited to 500 characters); nil = none. Link is the URL of the Routines view that ends a message.
 	Send func(title, body string) error
 	Link string
-	// Muted reports whether the owner muted the chat (Telegram /quiet, T-66): a plan routine's "filed
-	// tasks" message is then not sent (the tasks are on the Board); reports, the digest and failures
-	// still are. nil = never muted.
-	Muted func(now time.Time) bool
 	// Spent is today's pooled spend for the digest (the dispatcher's status); nil = this machine's runs.
 	Spent func(now time.Time) float64
 	Now   func() time.Time

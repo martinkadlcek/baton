@@ -394,8 +394,10 @@ func TestInformerIsQuietForProjectsTheAutopilotReports(t *testing.T) {
 	rec(t, e, "run_failed", alpha.ID, "T-3 no commit on branch (run r-3)")
 	inf.Tick(t0.Add(time.Second))
 	inf.Tick(t0.Add(13 * time.Second))
+	inf.Tick(t0.Add(31 * time.Minute))
+	inf.Tick(t0.Add(32 * time.Minute))
 	got := strings.Join(o.all(), "\n")
-	if strings.Contains(got, "alpha T-1") || !strings.Contains(got, "beta T-2") || !strings.Contains(got, "alpha T-3") {
+	if strings.Contains(got, "alpha T-1") || !strings.Contains(got, "1 ready for review: beta 1") || !strings.Contains(got, "alpha T-3") {
 		t.Fatalf("informer output:\n%s", got)
 	}
 }

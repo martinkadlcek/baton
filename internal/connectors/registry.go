@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,7 +219,7 @@ type testInput struct {
 // Kinds lists the connector kinds in display order.
 var Kinds = []string{
 	"cloudflare-access", "claude", "codex", "forgejo", "tailscale", "syncthing", "brain", "telegram",
-	"discord", "slack", "ntfy", "matrix", "webhook", "backup", "satellite",
+	"discord", "slack", "mattermost", "ntfy", "gotify", "matrix", "webhook", "backup", "satellite",
 }
 
 var kinds = map[string]*kind{
@@ -450,6 +451,12 @@ func (r *Registry) checkConfigure(name string, cfg map[string]string) error {
 		}
 		if len([]rune(v)) > maxValueRunes || strings.ContainsFunc(v, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
 			return fmt.Errorf("%w: value of %q is too long or has control characters", ErrBadConfig, key)
+		}
+		if k.name == "gotify" && key == "server" {
+			// Gotify's own examples put the token into the address; settings are shown and audited as they are.
+			if u, err := url.Parse(strings.TrimSpace(v)); err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+				return fmt.Errorf("%w: server is only the address (https://...), without a token, name or password", ErrBadConfig)
+			}
 		}
 		if r.pinned(k.name, key) {
 			return fmt.Errorf("%w: %s of %s is set by %s in config.toml; change it there", ErrBadConfig, key, k.name, configPinned[k.name][key])

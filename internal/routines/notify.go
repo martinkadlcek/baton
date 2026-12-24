@@ -15,7 +15,7 @@ const excerptRunes = 220
 const messageLimit = 440
 
 // notify tells the owner when a routine finished (Telegram in the server role). A report always; a
-// plan only when it filed tasks (and the chat is not muted) or failed; the digest always; a failure only when the firing before
+// plan only when it failed (two dozen plans in one morning are two dozen messages); the digest always; a failure only when the firing before
 // it did not fail (an hourly routine that breaks must not page every hour); a skipped firing never.
 // A work project's routine never sends anything: what leaves Baton for a third party must not name it.
 func (s *Service) notify(r Routine, out Run, prev string) {
@@ -55,14 +55,7 @@ func (s *Service) notify(r Routine, out Run, prev string) {
 	case r.Kind == KindUnused:
 		return // each decision it filed is told as a decision
 	case r.Kind == KindPlan:
-		if out.Filed == "" || (s.Muted != nil && s.Muted(s.now())) {
-			return
-		}
-		n := strings.Count(out.Filed, "\n") + 1
-		body = fmt.Sprintf("filed %d task(s): %s", n, oneLine(strings.ReplaceAll(out.Filed, "\n", "; "), excerptRunes))
-		if pol.Mentions(body) {
-			body = fmt.Sprintf("filed %d task(s), see the browser", n)
-		}
+		return // the daily digest counts the tasks, and those that wait for the owner
 	default:
 		body = "report ready: " + excerptOf(pol, out.Result)
 	}

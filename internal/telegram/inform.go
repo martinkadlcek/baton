@@ -24,7 +24,7 @@ import (
 // and reviewer runs are never announced, and while the chat is muted (/quiet) only decisions are;
 // what the quiet held back is counted and summed up in one line when it ends. It reads the events table (every place
 // that records a run or an item already writes there) and the acknowledged satellite commands, so
-// no other package calls it. Lines of a burst are coalesced into one message and at most MaxPerHour
+// no other package calls it. What can wait (runs ready for review, proposed lessons) is one summary, see batch.go. Lines of a burst are coalesced into one message and at most MaxPerHour
 // messages go out per hour; what cannot go out stays queued (bounded) and is sent when a slot frees.
 type Informer struct {
 	DB *state.DB
@@ -57,6 +57,7 @@ type Informer struct {
 	dropped  int
 	retryAt  time.Time
 	lastFail string
+	batch    batch // what waits for the summary, see batch.go
 }
 
 const (
@@ -117,12 +118,14 @@ func (i *Informer) Tick(now time.Time) {
 	i.scanEvents(now)
 	i.scanCommands(now)
 	i.quietEnded(now)
-	i.flush(now)
+	i.flush(now) // what is urgent goes first
+	i.batchDue(now, Quieted(i.DB, now))
 }
 
 // prime starts after the last event seen (stored across restarts), so nothing from before is replayed.
 func (i *Informer) prime(now time.Time) {
 	i.primed = true
+	i.batch = i.loadBatch()
 	if v := settings.Get(i.DB, keyCursor, ""); v != "" {
 		i.cursor = getInt(i.DB, keyCursor)
 	} else if max, err := events.MaxID(i.DB); err == nil {
@@ -155,10 +158,9 @@ func (i *Informer) enqueue(now time.Time, line string) {
 }
 
 var (
-	runSuffixRE   = regexp.MustCompile(`\s*\((?:\$[0-9.]+, )?run [^)]*\)\s*$`)
-	decisionIDRE  = regexp.MustCompile(`^D-\d+ `)
-	itemTokenRE   = regexp.MustCompile(`^[DT]-\d+`)
-	reviewSuffixR = regexp.MustCompile(`\s+ready for review$`)
+	runSuffixRE  = regexp.MustCompile(`\s*\((?:\$[0-9.]+, )?run [^)]*\)\s*$`)
+	decisionIDRE = regexp.MustCompile(`^D-\d+ `)
+	itemTokenRE  = regexp.MustCompile(`^[DT]-\d+`)
 )
 
 func (i *Informer) scanEvents(now time.Time) {
@@ -169,6 +171,8 @@ func (i *Informer) scanEvents(now time.Time) {
 	}
 	muted := Quieted(i.DB, now)
 	var missed quietMissed
+	var reviews []string // project ids
+	lessons := 0
 	for _, e := range evs {
 		i.cursor = e.ID
 		switch {
@@ -179,18 +183,23 @@ func (i *Informer) scanEvents(now time.Time) {
 				missed.Review++
 				break
 			}
-			i.enqueue(now, "Ready for review: "+i.describe(e, true))
+			reviews = append(reviews, e.ProjectID)
 		case e.Kind == "run_failed" && i.on(KindBlocked):
 			if muted {
 				missed.Failed++
 				break
 			}
-			i.enqueue(now, "Run blocked or failed: "+i.describe(e, false))
+			i.enqueue(now, "Run blocked or failed: "+i.describe(e))
+		case e.Kind == "item_added" && lessonDecisionRE.MatchString(e.Text):
+			if i.on(KindDecision) {
+				lessons++
+			}
 		case e.Kind == "item_added" && decisionIDRE.MatchString(e.Text) && i.on(KindDecision):
-			i.enqueue(now, "Decision waits for you: "+i.describe(e, false))
+			i.enqueue(now, "Decision waits for you: "+i.describe(e))
 		}
 	}
 	i.addMissed(missed)
+	i.addBatch(now, reviews, lessons)
 	if len(evs) > 0 {
 		_ = settings.Set(i.DB, keyCursor, strconv.FormatInt(i.cursor, 10))
 	}
@@ -201,16 +210,13 @@ func routineRun(text string) bool { return strings.HasPrefix(strings.TrimSpace(t
 
 // describe is "<project> <what>" for an event. A work project is named only by its item id: what
 // is written here goes through a third party.
-func (i *Informer) describe(e events.Event, review bool) string {
+func (i *Informer) describe(e events.Event) string {
 	name := e.ProjectID
 	work := false
 	if p, err := projects.Get(i.DB, e.ProjectID); err == nil {
 		name, work = p.Name, i.Pol.IsWork(p.Profile)
 	}
 	text := runSuffixRE.ReplaceAllString(e.Text, "")
-	if review {
-		text = reviewSuffixR.ReplaceAllString(text, "")
-	}
 	if work {
 		return "a work project " + itemTokenRE.FindString(text)
 	}
@@ -331,17 +337,32 @@ func (i *Informer) projectProfile(device, key string) int {
 
 // flush sends the pending lines as one message once the burst has settled, within the hourly limit.
 func (i *Informer) flush(now time.Time) {
-	if len(i.pending) == 0 || now.Sub(i.first) < i.coalesce() || now.Before(i.retryAt) {
+	if len(i.pending) == 0 || now.Sub(i.first) < i.coalesce() {
 		return
+	}
+	body, used := i.compose()
+	if !i.deliver(now, body) {
+		return // the lines wait
+	}
+	i.pending = i.pending[used:]
+	i.dropped = 0
+	if len(i.pending) > 0 {
+		i.first = now
+	}
+}
+
+// deliver sends one message, unless the last failure is too fresh or the hour's messages are used up.
+func (i *Informer) deliver(now time.Time, body string) bool {
+	if now.Before(i.retryAt) {
+		return false
 	}
 	cut := now.Add(-time.Hour)
 	for len(i.sent) > 0 && i.sent[0].Before(cut) {
 		i.sent = i.sent[1:]
 	}
 	if len(i.sent) >= i.maxPerHour() {
-		return // the lines wait for a free slot
+		return false
 	}
-	body, used := i.compose()
 	if err := i.Send("Baton", body); err != nil {
 		msg := clip(oneLine(err.Error()), 200)
 		if msg != i.lastFail {
@@ -349,15 +370,11 @@ func (i *Informer) flush(now time.Time) {
 			i.log().Warn("telegram: inform failed", "err", msg)
 		}
 		i.retryAt = now.Add(time.Minute)
-		return
+		return false
 	}
 	i.lastFail = ""
 	i.sent = append(i.sent, now)
-	i.pending = i.pending[used:]
-	i.dropped = 0
-	if len(i.pending) > 0 {
-		i.first = now
-	}
+	return true
 }
 
 // compose writes as many pending lines as fit and returns how many it used.

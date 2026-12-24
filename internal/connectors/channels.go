@@ -19,14 +19,21 @@ import (
 func init() {
 	for _, name := range notify.ChannelKinds {
 		k := &kind{name: name, secret: name + "-url", needSecret: true, test: testChannel}
-		if name == "matrix" {
+		switch name {
+		case "matrix":
 			k.keys, k.required, k.secret = []string{"homeserver", "room_id"}, []string{"homeserver", "room_id"}, "matrix-token"
-		} else {
+		case "gotify":
+			k.keys, k.required, k.secret = []string{"server"}, []string{"server"}, "gotify-token"
+		default:
 			secretChecks[name] = channelURLCheck(name)
 		}
 		kinds[name] = k
 	}
 }
+
+// tokenServerKey is the setting with the server a channel's token is sent to, for the kinds whose secret is
+// a token and not the address itself.
+var tokenServerKey = map[string]string{"matrix": "homeserver", "gotify": "server"}
 
 // channelURLCheck checks the address a channel posts to. Its message never holds the value.
 func channelURLCheck(name string) func(string) error {
@@ -48,6 +55,10 @@ func channelURLCheck(name string) func(string) error {
 			if host != "hooks.slack.com" || !strings.HasPrefix(u.Path, "/services/") {
 				return errors.New("a Slack webhook address starts with https://hooks.slack.com/services/")
 			}
+		case "mattermost":
+			if i := strings.LastIndex(u.Path, "/hooks/"); i < 0 || strings.Trim(u.Path[i+len("/hooks/"):], "/") == "" {
+				return errors.New("a Mattermost webhook address looks like https://<server>/hooks/<key>")
+			}
 		case "ntfy":
 			if topic := strings.Trim(u.Path, "/"); topic == "" || strings.Contains(topic, "/") {
 				return errors.New("a ntfy address is the server and one topic: https://<server>/<topic>")
@@ -60,20 +71,25 @@ func channelURLCheck(name string) func(string) error {
 // channel is the sender of a channel connector with these settings.
 func (r *Registry) channel(name, secret string, cfg map[string]string, host string) (notify.Channel, error) {
 	c := notify.Channel{Kind: name, Secret: secret, Host: host, HTTP: r.http()}
-	if name != "matrix" {
+	key := tokenServerKey[name]
+	if key == "" {
 		return c, checkSecret(name, secret)
 	}
-	if u, err := url.Parse(cfg["homeserver"]); err == nil && u.User != nil {
-		return c, errors.New("homeserver: the address must not carry a name or password")
+	if u, err := url.Parse(cfg[key]); err == nil && u.User != nil {
+		return c, errors.New(key + ": the address must not carry a name or password")
 	}
-	base, err := secretURL(cfg["homeserver"])
+	base, err := secretURL(cfg[key])
 	if err != nil {
-		return c, errors.New("homeserver: " + err.Error())
+		return c, errors.New(key + ": " + err.Error())
+	}
+	c.URL = base
+	if name != "matrix" {
+		return c, nil
 	}
 	if !strings.HasPrefix(cfg["room_id"], "!") {
 		return c, errors.New("room_id starts with ! (Room settings, Advanced, Internal room ID)")
 	}
-	c.URL, c.Room = base, cfg["room_id"]
+	c.Room = cfg["room_id"]
 	return c, nil
 }
 

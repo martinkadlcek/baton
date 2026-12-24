@@ -8,7 +8,6 @@ import (
 	"baton/internal/config"
 	"baton/internal/notify"
 	"baton/internal/routines"
-	"baton/internal/telegram"
 )
 
 // wireRoutines adds the routines (T-45): the scheduler loop and the API behind /api/routines. The
@@ -28,7 +27,6 @@ func (s *serve) wireRoutines(e *env, log *slog.Logger, sender notify.Sender) err
 			}
 			return sender.Send(title, body)
 		},
-		Muted: func(now time.Time) bool { return telegram.Quieted(e.db, now) },
 		Spent: func(now time.Time) float64 {
 			st, err := s.d.Status(now)
 			if err != nil {
