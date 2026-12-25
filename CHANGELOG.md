@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Plugins (server role): give agents the tools of any MCP server, by its address, its npm or PyPI package or a git
+  repository. Nothing is allowed until you approve the tools and the projects with your passkey; packages run in a
+  sandbox without a network except the hosts you see, agents never see the plugin's keys, and a plugin that changes its
+  tools is stopped. See `docs/plugins.md`. An existing server needs the installer run once (`deploy/README.md`).
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

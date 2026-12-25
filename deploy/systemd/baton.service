@@ -38,6 +38,10 @@ ProtectSystem=strict
 # /etc/baton/credentials: the Connectors page stores secrets there (mode 0600, like
 # `baton connector set`); removing one leaves an empty file, which Baton reads as removed.
 ReadWritePaths=/srv/baton /etc/baton/credentials
+# The plugins' gates (T-114): one proxy socket per plugin slot. 0750 baton: agents and other users cannot pass;
+# baton-plugin@.service shows each slot only its own folder.
+RuntimeDirectory=baton-plugin-gates
+RuntimeDirectoryMode=0750
 ProtectHome=yes
 # Other users' processes are invisible, and /proc shows processes only (no /proc/sys,
 # /proc/cpuinfo, /proc/meminfo; /proc/self stays). Not yet tried with every agent tool:

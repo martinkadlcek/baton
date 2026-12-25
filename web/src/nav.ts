@@ -45,6 +45,7 @@ export const SECTIONS: Section[] = [
     pages: [
       { route: "settings", label: "General" },
       { route: "models", label: "Models" },
+      { route: "plugins", label: "Plugins" },
       { route: "setup", label: "Setup" },
     ],
   },

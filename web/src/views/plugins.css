@@ -1,0 +1,82 @@
+.pl-list {
+  gap: 12px;
+}
+.pl-list .card + .card {
+  margin-top: 0;
+}
+.pl-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pl-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.pl-wide {
+  grid-column: 1 / -1;
+}
+.pl-key {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.pl-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.pl-facts dt {
+  color: var(--muted);
+}
+.pl-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pl-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pl-tools label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pl-desc {
+  margin: 4px 0;
+  max-width: 75ch;
+  white-space: pre-wrap;
+}
+.pl-schema {
+  max-height: 240px;
+  overflow: auto;
+  margin: 6px 0 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pl-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+.pl-projects legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.pl-projects label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

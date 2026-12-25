@@ -105,8 +105,8 @@ export function useLiveEvents(cb: (e: ActivityEvent) => void): void {
 
 /* ---------- hash router ---------- */
 
-export type Route = "ask" | "setup" | "network" | "projects" | "agents" | "board" | "timeline" | "costs" | "brain" | "map" | "models" | "routines" | "autopilot" | "settings";
-export const ROUTES: readonly Route[] = ["ask", "setup", "network", "projects", "agents", "board", "timeline", "costs", "brain", "map", "models", "routines", "autopilot", "settings"];
+export type Route = "ask" | "setup" | "network" | "projects" | "agents" | "board" | "timeline" | "costs" | "brain" | "map" | "models" | "routines" | "autopilot" | "plugins" | "settings";
+export const ROUTES: readonly Route[] = ["ask", "setup", "network", "projects", "agents", "board", "timeline", "costs", "brain", "map", "models", "routines", "autopilot", "plugins", "settings"];
 
 function parseHash(): { route: Route; params: URLSearchParams } {
   const raw = window.location.hash.replace(/^#\/?/, "");

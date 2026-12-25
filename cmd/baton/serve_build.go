@@ -217,7 +217,7 @@ func buildServe(ctx context.Context, e *env, log *slog.Logger, port int, deps se
 		if err := s.wireEgress(ctx, e, log, deps); err != nil {
 			return nil, err
 		}
-		if err := s.wireAgentTools(e, log, deps); err != nil {
+		if err := s.wireAgentTools(e, log, deps, creds, sender); err != nil {
 			return nil, err
 		}
 		s.onBacklog = s.wireServer(ctx, e, log, deps, creds, reg, sender)

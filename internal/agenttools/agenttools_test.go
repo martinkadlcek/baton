@@ -141,7 +141,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (f *fixture) grant(t *testing.T, p projects.Project, reportOnly bool) (string, []string, func()) {
 	t.Helper()
-	url, token, names, release, err := f.srv.GrantTools("r-1-abc", p.ID, reportOnly, false)
+	url, token, names, release, err := f.srv.GrantTools("r-1-abc", p.ID, reportOnly, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,18 +394,18 @@ func TestEventsHaveNoBodies(t *testing.T) {
 
 func TestGrantUnknownProject(t *testing.T) {
 	f := newFixture(t)
-	if _, _, _, _, err := f.srv.GrantTools("r-1-abc", "nope", false, false); err == nil {
+	if _, _, _, _, err := f.srv.GrantTools("r-1-abc", "nope", false, false, true); err == nil {
 		t.Fatal("grant for an unknown project")
 	}
 }
 
 func TestTokensDiffer(t *testing.T) {
 	r := NewRegistry()
-	a, ra, err := r.grant(Grant{RunID: "r-1", ProjectID: "p"})
+	a, ra, err := r.grant(Grant{RunID: "r-1", ProjectID: "p"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, rb, _ := r.grant(Grant{RunID: "r-2", ProjectID: "p"})
+	b, rb, _ := r.grant(Grant{RunID: "r-2", ProjectID: "p"}, nil)
 	defer ra()
 	defer rb()
 	if a == b || len(a) != 64 {
@@ -430,7 +430,7 @@ func TestNoGrantAfterServeEnds(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, err := f.srv.GrantTools("r-2", f.private.ID, false, false); err == nil {
+	if _, _, _, _, err := f.srv.GrantTools("r-2", f.private.ID, false, false, true); err == nil {
 		t.Fatal("granted after the listener closed")
 	}
 }
@@ -484,7 +484,7 @@ func TestBrainReadRefusalsLookAlike(t *testing.T) {
 // brain tools; a report-only run of that kind gets nothing at all.
 func TestNoBrainForThirdPartyModels(t *testing.T) {
 	f := newFixture(t)
-	_, _, names, release, err := f.srv.GrantTools("r-3", f.private.ID, false, true)
+	_, _, names, release, err := f.srv.GrantTools("r-3", f.private.ID, false, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func TestNoBrainForThirdPartyModels(t *testing.T) {
 	if !slices.Equal(names, []string{ToolBacklogAdd, ToolDecisionPropose}) {
 		t.Fatalf("names = %v", names)
 	}
-	if _, _, _, _, err := f.srv.GrantTools("r-4", f.private.ID, true, true); err == nil {
+	if _, _, _, _, err := f.srv.GrantTools("r-4", f.private.ID, true, true, true); err == nil {
 		t.Fatal("a report-only run without brain tools got a grant with nothing in it")
 	}
 }

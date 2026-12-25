@@ -19,6 +19,11 @@ var (
 	agentWriteTools = []string{"backlog_add", "decision_propose"}
 )
 
+// pluginToolRe is the shape of a plugin tool's name (plugins.AgentToolName); maxPluginTools bounds a run's.
+var pluginToolRe = regexp.MustCompile(`^p_[a-zA-Z0-9_-]{1,46}$`)
+
+const maxPluginTools = 100
+
 var agentToolsTokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // validateAgentTools checks a request's grant of Baton's agent tools (T-74): a loopback http endpoint
@@ -55,6 +60,7 @@ func validateAgentTools(r dispatch.RemoteRequest) error {
 	if len(r.AgentTools) == 0 {
 		return errors.New("no agent tools named")
 	}
+	plugins := 0
 	for i, n := range r.AgentTools {
 		switch {
 		case slices.Contains(r.AgentTools[:i], n):
@@ -66,6 +72,13 @@ func validateAgentTools(r dispatch.RemoteRequest) error {
 		case slices.Contains(agentWriteTools, n):
 			if r.ReportOnly {
 				return fmt.Errorf("agent tool %q in a report-only run", n)
+			}
+		case pluginToolRe.MatchString(n):
+			if r.ReportOnly {
+				return fmt.Errorf("plugin tool %q in a report-only run", n)
+			}
+			if plugins++; plugins > maxPluginTools {
+				return errors.New("too many plugin tools")
 			}
 		default:
 			return fmt.Errorf("unknown agent tool %q", n)

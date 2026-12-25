@@ -1539,6 +1539,61 @@ export interface TelegramPanel {
   quiet_until?: string;
 }
 
+/* ---------- /api/plugins (T-114): tools other people wrote, given to agents piece by piece ---------- */
+
+export type PluginKind = "url" | "npm" | "pypi" | "git";
+export type PluginState = "keys" | "check" | "approve" | "changed" | "broken" | "off" | "on";
+
+export interface PluginTool {
+  name: string;
+  agent_name: string;
+  description: string;
+  schema: string;
+  /** the plugin's own claim */
+  read_only: boolean;
+  allowed: boolean;
+  /** new or different since the last approval */
+  new: boolean;
+}
+
+export interface PluginView {
+  id: number;
+  name: string;
+  description: string;
+  kind: PluginKind;
+  ref: string;
+  version: string;
+  command: string[];
+  hosts: string[];
+  keys: { name: string; description?: string; set: boolean }[];
+  tools: PluginTool[];
+  projects: string[];
+  digest: string;
+  state: PluginState;
+  problem?: string;
+  approved_by?: string;
+  approved_at?: string;
+}
+
+export interface PluginsView {
+  plugins: PluginView[];
+  projects: { id: string; name: string }[];
+  /** the server has the slots that packages and repositories run in */
+  programs: boolean;
+  calls_per_run: number;
+}
+
+export interface PluginInstall {
+  kind: PluginKind;
+  ref: string;
+  version?: string;
+  name?: string;
+  hosts?: string[];
+  keys?: string[];
+  args?: string[];
+  headers?: Record<string, string>;
+}
+
 /* ---------- /api/autopilot (T-51): work without the owner, switched on from a passkey session ---------- */
 
 export interface AutopilotReviewLine {
@@ -2212,6 +2267,15 @@ export const api = {
   runRoutine: (id: number) => request<{ started: boolean }>("POST", `/api/routines/${id}/run`),
   routineSpread: () => request<RoutineSpreadPlan>("GET", "/api/routines/spread"),
   applyRoutineSpread: (digest: string) => request<{ moved: number }>("POST", "/api/routines/spread", { digest }),
+  /** T-114, server role (404 elsewhere, so null); every change answers with the whole view */
+  plugins: () => optional(request<PluginsView>("GET", "/api/plugins")),
+  installPlugin: (p: PluginInstall) => request<PluginsView>("POST", "/api/plugins", p),
+  removePlugin: (id: number) => request<PluginsView>("DELETE", `/api/plugins/${id}`),
+  setPluginKey: (id: number, key: string, value: string) => request<PluginsView>("PUT", `/api/plugins/${id}/keys/${enc(key)}`, { value }),
+  checkPlugin: (id: number) => request<PluginsView>("POST", `/api/plugins/${id}/check`),
+  approvePlugin: (id: number, digest: string, tools: string[]) => request<PluginsView>("POST", `/api/plugins/${id}/approve`, { digest, tools }),
+  pluginOn: (id: number, on: boolean) => request<PluginsView>("POST", `/api/plugins/${id}/on`, { on }),
+  pluginProject: (id: number, project: string, allowed: boolean) => request<PluginsView>("POST", `/api/plugins/${id}/projects`, { project, allowed }),
   /** T-51, server role (404 elsewhere, so null) */
   autopilot: () => optional(request<AutopilotView>("GET", "/api/autopilot")),
   autopilotOn: (ids: string[], planRoutine: boolean) =>

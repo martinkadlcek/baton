@@ -2,6 +2,8 @@
 
 Both are one adapter plus a few table entries. Open an issue first so nobody does the same work twice.
 
+Tools for agents need no change to Baton: write or reuse an MCP server, see [plugins.md](plugins.md).
+
 ## A notification channel
 
 A channel only sends. Baton never reads anything back from it, so it can never start, approve or change work. A channel

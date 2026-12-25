@@ -20,7 +20,7 @@ type fakeToolsGrantor struct {
 	err      error
 }
 
-func (g *fakeToolsGrantor) GrantTools(runID, projectID string, reportOnly, noBrain bool) (string, string, []string, func(), error) {
+func (g *fakeToolsGrantor) GrantTools(runID, projectID string, reportOnly, noBrain, withPlugins bool) (string, string, []string, func(), error) {
 	if g.err != nil {
 		return "", "", nil, nil, g.err
 	}

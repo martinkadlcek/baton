@@ -83,6 +83,8 @@ OLD_RUN_OWNER=baton-agent # owner of the run dirs make_agent_home removes (tests
 # the vault's trashcan versions in syncthing-versions/vault, outside the vault.
 SRV_DIRS=(repos:2750:baton-agent gomod:2750:baton-agent worktrees:0700:baton vault:2750:baton-agent syncthing-versions:0700:baton
   backups:0700:baton .config:0700:baton .config/baton:0700:baton)
+# One socket per plugin slot (plugins.Slots).
+PLUGIN_SOCKETS=(baton-plugin@{1..16}.socket)
 DRY=0
 AUTHKEY_FILE=""
 
@@ -744,7 +746,7 @@ E
 
 install_units() {
   local u
-  local units=(baton.service baton-runner.socket baton-runner.service baton-weekly.service baton-weekly.timer baton-backup.service baton-backup.timer baton-alert@.service baton-health.service baton-health.timer baton-restore-drill.service baton-restore-drill.timer syncthing@.service)
+  local units=(baton.service baton-runner.socket baton-runner.service baton-weekly.service baton-weekly.timer baton-backup.service baton-backup.timer baton-alert@.service baton-health.service baton-health.timer baton-restore-drill.service baton-restore-drill.timer baton-plugin@.socket baton-plugin@.service syncthing@.service)
   [ "$HAVE_TUNNEL" = 1 ] || units+=(cloudflared.service)
   for u in "${units[@]}"; do
     do_ install -m 0644 "$HERE/systemd/$u" "/etc/systemd/system/$u"
@@ -757,6 +759,8 @@ install_units() {
   do_ install -m 0755 "$HERE/egress-switch.sh" "$LIB/egress-switch.sh"
   do_ "$LIB/credentials-dropin.sh"
   do_ systemctl daemon-reload
+  # The slots of plugins (docs/plugins.md): sockets only, nothing runs until baton uses a plugin.
+  do_ systemctl enable --now "${PLUGIN_SOCKETS[@]}"
   # The health check runs only with a binary that has `baton health` (deploy.sh enables it after a deploy otherwise).
   if [ -x "$LIB/baton" ] && grep -q '^  health ' <<<"$("$LIB/baton" help 2>&1 || true)"; then
     do_ systemctl enable --now baton-health.timer

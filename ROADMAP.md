@@ -6,8 +6,8 @@ What we intend to work on, without dates. Nothing here exists yet; what does is 
 ## Next
 
 - Plugins: separate programs in any language that anyone can publish and you install without changing Baton. Each one
-  runs in its own sandbox and gets only what you allow, per project. In this order: tools for agents (any MCP server),
-  triggers that propose tasks ("a new GitHub issue") and channels, then skills, routine templates and a public list, then engines.
+  runs in its own sandbox and gets only what you allow, per project. Tools for agents (any MCP server) come first and are
+  in `main`; next are triggers that propose tasks ("a new GitHub issue") and channels, then skills, routine templates and a public list, then engines.
 - Two-way chat outside Telegram, starting with Matrix. Today the other channels only send.
 - Email as a notification channel.
 

@@ -18,6 +18,7 @@ import (
 
 	"baton/internal/brain"
 	"baton/internal/events"
+	"baton/internal/plugins"
 	"baton/internal/projects"
 	"baton/internal/restrict"
 	"baton/internal/safego"
@@ -44,8 +45,10 @@ type Server struct {
 	// Policy says which notes only a work project's run may see (notes that mention a restricted term).
 	Policy restrict.Policy
 	URL    string
-	Logger *slog.Logger
-	Now    func() time.Time
+	// Plugins adds the tools of approved plugins (nil = none).
+	Plugins Plugins
+	Logger  *slog.Logger
+	Now     func() time.Time
 
 	idxMu sync.Mutex
 	idx   *noteIndex
@@ -74,7 +77,9 @@ func (s *Server) now() time.Time {
 // do not hand the owner's notes to that provider and its prompt names no vault file, but the readable
 // folders stay readable on disk for it. Codex (OpenAI) runs keep the brain tools. A grant with no tool left
 // is refused, and the run goes ahead without tools.
-func (s *Server) GrantTools(runID, projectID string, reportOnly, noBrain bool) (url, token string, names []string, release func(), err error) {
+//
+// withPlugins offers the tools of the plugins the owner approved for the project (the runner must know them).
+func (s *Server) GrantTools(runID, projectID string, reportOnly, noBrain, withPlugins bool) (url, token string, names []string, release func(), err error) {
 	if s.URL == "" || s.down.Load() {
 		return "", "", nil, nil, errors.New("agent tools: not listening")
 	}
@@ -83,10 +88,18 @@ func (s *Server) GrantTools(runID, projectID string, reportOnly, noBrain bool) (
 		return "", "", nil, nil, fmt.Errorf("agent tools: project %s: %w", projectID, err)
 	}
 	names = Names(reportOnly, noBrain)
+	g := Grant{RunID: runID, ProjectID: p.ID, Profile: p.Profile, ReportOnly: reportOnly, NoBrain: noBrain}
+	var offered []plugins.StoredTool
+	if withPlugins {
+		offered = s.pluginsFor(g)
+	}
+	for _, t := range offered {
+		names = append(names, t.AgentName)
+	}
 	if len(names) == 0 {
 		return "", "", nil, nil, errors.New("agent tools: none for this run")
 	}
-	token, release, err = s.Registry.grant(Grant{RunID: runID, ProjectID: p.ID, Profile: p.Profile, ReportOnly: reportOnly, NoBrain: noBrain})
+	token, release, err = s.Registry.grant(g, offered)
 	if err != nil {
 		return "", "", nil, nil, err
 	}
@@ -125,7 +138,8 @@ func (s *Server) Handler() http.Handler {
 // Serve answers on ln until ctx ends. ln must be a loopback listener (the caller checks the address).
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second}
+		WriteTimeout: 3 * time.Minute, // a plugin may take a minute to answer, and as long to start
+		IdleTimeout:  120 * time.Second}
 	safego.Go("agent tools shutdown", func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

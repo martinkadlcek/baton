@@ -116,9 +116,10 @@ func TestBaseBranchMigrationDefaultsOldRowsToMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Turn it into the state before 00023: the column is gone and version 23 is not recorded. Later
-	// migrations (T-51's 00024, T-56's 00025, T-69's 00026, T-64's 00027, T-85's 00028, T-78's 00029, T-77's 00030, T-79's 00031, 00032) are undone too: goose refuses a database whose version 23 is missing
+	// migrations (T-51's 00024, T-56's 00025, T-69's 00026, T-64's 00027, T-85's 00028, T-78's 00029, T-77's 00030, T-79's 00031, 00032, T-114's 00033) are undone too: goose refuses a database whose version 23 is missing
 	// below a recorded 24.
 	for _, q := range []string{
+		`DROP TABLE plugin_projects`, `DROP TABLE plugin_tools`, `DROP TABLE plugins`, `DELETE FROM goose_db_version WHERE version_id = 33`,
 		`DELETE FROM goose_db_version WHERE version_id = 32`,
 		`DROP TABLE reminders`, `DELETE FROM goose_db_version WHERE version_id = 31`,
 		`DROP TABLE run_pulls`, `DELETE FROM goose_db_version WHERE version_id = 30`,
@@ -273,6 +274,7 @@ func TestRoutineTablesSurviveTheRebuild(t *testing.T) {
 		`INSERT INTO routines (id, name, kind, schedule, created, updated) VALUES (7, 'a', 'report', '{}', 1, 1), (9, 'gone', 'plan', '{}', 1, 1)`,
 		`INSERT INTO routine_runs (id, routine_id, state, origin, started) VALUES (3, 7, 'done', 'manual', 1)`,
 		`DELETE FROM routines WHERE id = 9`,
+		`DROP TABLE plugin_projects`, `DROP TABLE plugin_tools`, `DROP TABLE plugins`, `DELETE FROM goose_db_version WHERE version_id = 33`,
 		`DELETE FROM goose_db_version WHERE version_id = 32`,
 	} {
 		if _, err := db.Exec(q); err != nil {

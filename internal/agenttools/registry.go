@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+
+	"baton/internal/plugins"
 )
 
 // Tool names.
@@ -58,8 +60,18 @@ type Grant struct {
 // grant is a live grant with its counters.
 type grant struct {
 	Grant
-	mu                               sync.Mutex
-	adds, decisions, refusals, reads int
+	// plugins are the plugin tools the run was offered at its start.
+	plugins                                       []plugins.StoredTool
+	mu                                            sync.Mutex
+	adds, decisions, refusals, reads, pluginCalls int
+}
+
+// pluginCall books one call of a plugin tool; false when the run has used its share.
+func (g *grant) pluginCall() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pluginCalls++
+	return g.pluginCalls <= MaxPluginCalls
 }
 
 // read counts one successful brain call and returns how many this run has made.
@@ -119,7 +131,7 @@ type Registry struct {
 func NewRegistry() *Registry { return &Registry{grants: map[[32]byte]*grant{}} }
 
 // grant issues a fresh token for g; release ends it (idempotent).
-func (r *Registry) grant(g Grant) (token string, release func(), err error) {
+func (r *Registry) grant(g Grant, offered []plugins.StoredTool) (token string, release func(), err error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", nil, fmt.Errorf("agent tools: token: %w", err)
@@ -127,7 +139,7 @@ func (r *Registry) grant(g Grant) (token string, release func(), err error) {
 	token = hex.EncodeToString(raw[:])
 	key := sha256.Sum256([]byte(token))
 	r.mu.Lock()
-	r.grants[key] = &grant{Grant: g}
+	r.grants[key] = &grant{Grant: g, plugins: offered}
 	r.mu.Unlock()
 	var once sync.Once
 	return token, func() {

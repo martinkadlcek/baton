@@ -736,6 +736,25 @@ not in the backup: on a new VM join the tailnet and add the public hostname to a
 - If the listener fails, Baton raises the ops alert `agent-tools` and runs go on without the tools until `baton`
   restarts, which clears it.
 
+### Update: plugins (T-114)
+
+What plugins are and what they may do: [docs/plugins.md](../docs/plugins.md).
+
+- Needs the agent tools (above). One database migration, applied at the first start of the new binary.
+- Order: deploy the new binary, upload `deploy/`, run the installer (section 2) once: it installs `baton-plugin@.socket` and
+  `baton-plugin@.service`, enables the sockets of 16 slots and updates `baton.service` (its new
+  `RuntimeDirectory=baton-plugin-gates`). Then `sudo systemctl restart baton`. Without this step only plugins that are
+  addresses work, and the page says so.
+- Check: `systemctl list-sockets 'baton-plugin@*'` lists 16 sockets, `ls -ld /run/baton-plugin /run/baton-plugin-gates`
+  shows the second one as `drwxr-x--- baton baton`, and the journal of `baton` does not say `plugin slots are not installed`.
+- A slot is a unit that starts when Baton uses its plugin and ends ten minutes after the last call; `systemctl status
+  baton-plugin@1` shows it. Of the plugin's error output Baton keeps the last
+  4 KB, without its keys: on the page when a check fails, in the journal of `baton` when a call cannot start it.
+- Going back to an older Baton: `sudo systemctl disable --now baton-plugin@{1..16}.socket`. Files of git plugins are in
+  `/srv/baton/plugins`; keys are in the credentials store as `plugin-<name>--<key>` (small letters, dashes for underscores).
+- After a change to the units run `deploy/plugin_sandbox_test.sh` on a throwaway machine, never on the server: it tries
+  to break out of a slot.
+
 ## Agent isolation
 
 Dispatched agents run as user `baton-agent`, never as `baton`, which holds the server's secrets (TOTP secret, pepper,

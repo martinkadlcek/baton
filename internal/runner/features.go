@@ -21,8 +21,10 @@ import (
 // "agent-tools" (T-74): the runner validates a run's grant of Baton's per-run MCP server and hands it to
 // Claude and Codex (the token in the agent's environment only).
 //
+// "plugin-tools" (T-114): the grant may name tools of plugins (p_...).
+//
 // "run-log" (T-84): the runner answers a bounded, read-only read of a run's agent.log by run id (OpLog).
-var Features = []string{"drop-inheritable-caps", "agent-credential", "runner-helper", "no-tools", "egress", "agent-tools", "run-log"}
+var Features = []string{"drop-inheritable-caps", "agent-credential", "runner-helper", "no-tools", "egress", "agent-tools", "run-log", "plugin-tools"}
 
 // CheckFeatures is `baton runner --check-features`: the unit's
 // ExecStartPre, and deploy.sh's check of baton.new and baton.prev. Every

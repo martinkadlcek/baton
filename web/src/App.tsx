@@ -15,6 +15,7 @@ import { Models } from "./views/Models";
 import { Projects } from "./views/Projects";
 import { Routines } from "./views/Routines";
 import { Autopilot } from "./views/Autopilot";
+import { Plugins } from "./views/Plugins";
 import { Settings } from "./views/Settings";
 import { Setup } from "./views/Setup";
 import { Timeline } from "./views/Timeline";
@@ -211,6 +212,7 @@ export function App() {
             {route === "models" && <Models />}
             {route === "routines" && <Routines />}
             {route === "autopilot" && <Autopilot />}
+            {route === "plugins" && <Plugins />}
             {route === "settings" && <Settings params={params} />}
             {route === "setup" && <Setup />}
           </ErrorBoundary>

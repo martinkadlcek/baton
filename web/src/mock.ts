@@ -61,6 +61,7 @@ import type {
 import { enginesRoute } from "./mockEngines";
 import { routinesRoute } from "./mockRoutines";
 import { autopilotRoute, passkeyCheck, stepUpFinished } from "./mockAutopilot";
+import { pluginsRoute } from "./mockPlugins";
 import { graphRoute } from "./mockGraph";
 import { metricsReport } from "./mockMetrics";
 import { runHistoryRoute, runLogRoute } from "./mockRuns";
@@ -2212,6 +2213,7 @@ export async function mockFetch<T>(method: "GET" | "POST" | "PUT" | "DELETE", pa
   if (p[1] === "engines") return clone(enginesRoute(method, p, b)) as T;
   if (p[1] === "routines") return clone(await routinesRoute(method, p, b)) as T;
   if (p[1] === "autopilot") return clone(await autopilotRoute(method, p, b)) as T;
+  if (p[1] === "plugins") return clone(pluginsRoute(method, p, b)) as T;
   if (p[1] === "review-queue") return clone(reviewQueueRoute(method, p, b)) as T;
   const setupRes = setupRoute(setupState, (st, msg) => new MockError(st, msg), method, p, b);
   if (setupRes !== undefined) return clone(setupRes) as T;

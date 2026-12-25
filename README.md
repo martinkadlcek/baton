@@ -240,6 +240,7 @@ Agents and review:
 | `baton satellite` | server: `pair <name>`, `devices`, `revoke <id>`; Mac: `join --server URL --code CODE` (one-time code from Add device in the server's UI) or `join` (device token on stdin), `access` (Cloudflare Access service token: client id and secret on stdin, one per line), `backfill [--dry-run] [--since YYYY-MM-DD]` (send the Mac's history to the server once) |
 | `baton home` | `status`; `move <project> [--create] [--yes]` (Mac: preview, then push to Forgejo and hand the project to the server; adopts the project's existing repo when its remote is in an adopted org, `--create` makes a new `baton/` repo instead); `rekey <project\|key> <owner/repo> [--yes]` (server: re-point a server-homed project to another repo); `adopt <owner/repo> [--yes]` (server: home an existing Forgejo repo that has no copy on the Mac); `cancel [<repo>]` (server: list or cancel a home move a Mac left pending); `upload <work-project> on\|off` |
 | `baton runner` | server role only, as user `baton-agent` (`baton-runner.service`): runs the agents `baton serve` sends over its socket `[--config /etc/baton-runner/config.toml]` |
+| `baton plugin-host` | server role only, started by systemd (`baton-plugin@N.service`), never by hand: runs one plugin in its sandbox ([docs/plugins.md](docs/plugins.md)) |
 
 Cost, brain and self-improvement:
 

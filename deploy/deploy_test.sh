@@ -246,6 +246,8 @@ for want in \
   "would: install -m 0755 $D/egress-switch.sh /usr/local/lib/baton/egress-switch.sh" \
   "/etc/systemd/system/cloudflared.service" "/etc/systemd/system/syncthing@.service" \
   "would: systemctl enable --now syncthing@baton" \
+  "/etc/systemd/system/baton-plugin@.socket" "/etc/systemd/system/baton-plugin@.service" \
+  "would: systemctl enable --now baton-plugin@1.socket baton-plugin@2.socket" "baton-plugin@16.socket" \
   "relaysEnabled" "Next, in order" \
   "would: runuser -u baton -- install -d -m 2750 /srv/baton/repos" \
   "would: runuser -u baton -- install -d -m 0700 /srv/baton/.config/baton" \
@@ -1583,6 +1585,13 @@ for want in "User=baton" "Type=oneshot" "ExecStart=/usr/local/lib/baton/restore-
   grep -qxF "$want" "$RD" || fail "baton-restore-drill.service lacks '$want'"
 done
 if grep -qE '^(LoadCredential|SetCredential|EnvironmentFile)' "$RD"; then fail "baton-restore-drill.service hands out credentials"; fi
+# The slots of plugins: code of strangers runs there, so what keeps it apart must stay in the unit.
+for want in DynamicUser=yes PrivateNetwork=yes NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateTmp=yes PrivateDevices=yes; do
+  grep -qx "$want" "$D/systemd/baton-plugin@.service" || fail "plugin slot: $want is missing"
+done
+grep -qx 'SocketMode=0660' "$D/systemd/baton-plugin@.socket" || fail "plugin slot: anyone may connect"
+grep -qx 'SocketGroup=baton' "$D/systemd/baton-plugin@.socket" || fail "plugin slot: not only baton may connect"
+grep -qx 'const Slots = 16.*' "$D/../internal/plugins/store.go" || grep -q 'Slots *= 16' "$D/../internal/plugins/store.go" || fail "plugins.Slots is not the 16 sockets of bootstrap.sh"
 grep -q '^OnCalendar=Mon' "$D/systemd/baton-restore-drill.timer" || fail "restore drill timer: weekly"
 grep -qx 'Persistent=true' "$D/systemd/baton-restore-drill.timer" || fail "restore drill timer: persistence"
 grep -qx 'WantedBy=timers.target' "$D/systemd/baton-restore-drill.timer" || fail "restore drill timer: not installable"

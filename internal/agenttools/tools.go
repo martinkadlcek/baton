@@ -61,6 +61,7 @@ func (s *Server) mcpServer(g *grant) *mcp.Server {
 				return text(s.decisionPropose(g, in))
 			})
 	}
+	s.addPlugins(srv, g)
 	return srv
 }
 

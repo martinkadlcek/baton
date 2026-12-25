@@ -1,0 +1,81 @@
+[Unit]
+Description=Baton plugin slot %i (one plugin the owner approved, as a temporary user without a network)
+Documentation=file:///srv/baton/repos/baton/deploy/README.md
+Requires=baton-plugin@%i.socket
+After=baton-plugin@%i.socket
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# `baton plugin-host` takes one connection from Baton, runs the plugin and exits with it. It reads no
+# configuration and no credential: what to run and the plugin's keys come over the connection.
+ExecStart=/usr/local/lib/baton/baton plugin-host
+StandardInput=null
+StandardOutput=journal
+KillMode=control-group
+# Nothing of a plugin outlives it: the next start, with other hosts open, waits until all of it is gone.
+KillSignal=SIGKILL
+TimeoutStopSec=5
+Restart=no
+
+# A user of its own per slot, made by systemd at the start and gone at the end: one plugin cannot read
+# another one's memory or files, nor anything of baton, baton-runner or baton-agent.
+DynamicUser=yes
+# The plugin's private folder (/var/lib/baton-plugin/<slot>); Baton ends a plugin that grows beyond 1 GB there.
+StateDirectory=baton-plugin/%i
+StateDirectoryMode=0700
+
+# No network at all: a loopback of its own (Baton, the database and the agents' proxy on the host's loopback
+# are not there), no other interface. The only way out is Baton's proxy socket for this slot, bound below,
+# which lets through the hosts the owner approved for this plugin.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# What it can see: the system's programs, read-only. /run is empty except its gate, because sockets there
+# (D-Bus, systemd-resolved, PostgreSQL) answer anyone and are not stopped by PrivateNetwork=. /srv (Baton's data, the vault,
+# the repositories, the agents), the home folders and other services' state are not there.
+ProtectSystem=strict
+TemporaryFileSystem=/run:ro /srv:ro /mnt:ro /media:ro /opt:ro
+BindReadOnlyPaths=/run/baton-plugin-gates/%i:/run/proxy -/opt/uv-python
+InaccessiblePaths=-/etc/baton -/etc/baton-runner -/etc/cloudflared -/etc/ssh -/etc/postgresql -/etc/systemd/system -/var/log -/var/backups -/var/spool -/boot
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+KeyringMode=private
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+# Node and Python need executable memory, so MemoryDenyWriteExecute= stays off; namespaces they do not need.
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# A plugin yields to everything else on the server. No MemoryHigh=: without swap it would slow a greedy plugin
+# to a crawl instead of ending it.
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+LimitNOFILE=1024
+LimitCORE=0
+CPUWeight=20
+CPUQuota=100%
+IOWeight=20
+OOMScoreAdjust=800

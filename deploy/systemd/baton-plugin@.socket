@@ -1,0 +1,18 @@
+[Unit]
+Description=Baton plugin slot %i (only group baton, i.e. baton serve, may connect)
+Documentation=file:///srv/baton/repos/baton/deploy/README.md
+
+[Socket]
+ListenStream=/run/baton-plugin/%i.sock
+SocketUser=root
+SocketGroup=baton
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+# A slot ends with every connection and starts with the next one. That must never put the socket into "failed",
+# which only root could clear: no start limit here or in the service. A program that fails at once is slowed by
+# systemd's PollLimit (15 starts in 5 seconds).
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

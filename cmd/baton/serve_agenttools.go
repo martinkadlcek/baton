@@ -7,12 +7,14 @@ import (
 	"net"
 
 	"baton/internal/agenttools"
+	"baton/internal/credentials"
+	"baton/internal/notify"
 )
 
 // wireAgentTools starts Baton's per-run MCP server for agents (server role, [agent_tools] on, T-74) on
 // its own loopback listener and lets the dispatcher grant it to runs. A failure to listen stops serve,
 // like the egress proxy: a configuration that asks for the tools should not silently run without them.
-func (s *serve) wireAgentTools(e *env, log *slog.Logger, deps serveDeps) error {
+func (s *serve) wireAgentTools(e *env, log *slog.Logger, deps serveDeps, creds credentials.Store, sender notify.Sender) error {
 	cfg := e.cfg
 	if deps.Runner != nil || !cfg.AgentToolsOn() {
 		return nil // tests run agents in process; local and satellite roles keep the owner's own MCP servers
@@ -28,6 +30,10 @@ func (s *serve) wireAgentTools(e *env, log *slog.Logger, deps serveDeps) error {
 	}
 	srv := &agenttools.Server{DB: e.db, Vault: s.d.Vault, Registry: agenttools.NewRegistry(), Policy: cfg.Policy(),
 		URL: "http://" + ln.Addr().String() + agenttools.Path, Logger: log}
+	if err := s.wirePlugins(e, log, creds, sender, srv); err != nil {
+		_ = ln.Close()
+		return err
+	}
 	s.d.AgentTools = srv
 	s.loops = append(s.loops, func(ctx context.Context) {
 		if err := srv.Serve(ctx, ln); err != nil {

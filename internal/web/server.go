@@ -24,6 +24,7 @@ import (
 	"baton/internal/dispatch"
 	"baton/internal/knowledge"
 	"baton/internal/orchestrator"
+	"baton/internal/plugins"
 	"baton/internal/projects"
 	"baton/internal/reviewqueue"
 	"baton/internal/routines"
@@ -111,6 +112,8 @@ type Server struct {
 	// a recovery code), server role. Giving agents authority to run on the VM (allowing a
 	// project's agents, the Telegram autostart switch, routines) needs it; nil refuses.
 	Passkey func(*http.Request) bool
+	// Plugins are the installed plugins (server role with agent tools, T-114; nil = none).
+	Plugins *plugins.Manager
 	// PasskeyFresh reports that the request's session also has a passkey assertion from the last 5
 	// minutes (step-up). The autopilot switches need it on top of Passkey; nil refuses.
 	PasskeyFresh func(*http.Request) bool
@@ -254,6 +257,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Cfg.Role == config.RoleServer {
 		s.registerAutopilot(mux)
+		if s.Plugins != nil {
+			s.registerPlugins(mux)
+		}
 	}
 	s.registerReviewQueue(mux)
 	for _, reg := range s.Routes {

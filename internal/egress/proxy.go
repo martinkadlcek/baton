@@ -459,7 +459,46 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, web bool) {
 
 // Server returns the http.Server for addr (loopback only: the caller validated it).
 func (p *Proxy) Server(addr string) *http.Server {
-	return &http.Server{Addr: addr, Handler: p, ReadHeaderTimeout: 30 * time.Second}
+	return &http.Server{Addr: addr, Handler: p, ReadHeaderTimeout: HeaderTimeout}
+}
+
+// HeaderTimeout is how long a client of the proxy may take to send its request.
+const HeaderTimeout = 30 * time.Second
+
+// Transport is an HTTP transport for Baton's own requests to an address of a plugin: it reaches only what the
+// rules allow, checked and dialled like a request through the proxy.
+func (p *Proxy) Transport() *http.Transport {
+	return &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			host, port, err := splitHostPort(addr, "443")
+			if err != nil {
+				return nil, err
+			}
+			private, why := p.decide(host, port, false)
+			if why != "" {
+				return nil, fmt.Errorf("baton egress: %s (%s)", why, printable(host))
+			}
+			return p.dialChecked(ctx, strings.ToLower(host), port, private)
+		},
+		TLSHandshakeTimeout: 15 * time.Second,
+		IdleConnTimeout:     time.Minute,
+		ForceAttemptHTTP2:   true,
+	}
+}
+
+// CheckPublic reports an error when host has no public address (or cannot be looked up).
+func CheckPublic(ctx context.Context, host string) error {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return fmt.Errorf("look up %s: %w", host, err)
+	}
+	for _, a := range addrs {
+		if !publicIP(a.IP) {
+			return fmt.Errorf("%s has a private address", host)
+		}
+	}
+	return nil
 }
 
 // ProxyEnv returns the variables that make an agent's tools use the proxy at proxyURL. NO_PROXY

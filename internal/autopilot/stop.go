@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"baton/internal/events"
+	"baton/internal/plugins"
 	"baton/internal/settings"
 	"baton/internal/state"
 )
@@ -49,6 +50,12 @@ func Stop(db *state.DB, who string, byTelegram bool) error {
 	}
 	if set(settings.KeyTelegramReviews, "false") {
 		done = append(done, "reviews from Telegram off")
+	}
+	// Plugins stay off after a resume: the owner turns each one on again (their approval is kept).
+	if n, err := (&plugins.Store{DB: db}).StopAll(who); err != nil {
+		errs = append(errs, err)
+	} else if n > 0 {
+		done = append(done, fmt.Sprintf("%d plugin(s) off", n))
 	}
 	_ = events.Record(db, "autopilot", "", fmt.Sprintf("STOP ALL by %s: %s; running runs are cancelled", who, strings.Join(done, ", ")))
 	return errors.Join(errs...)
