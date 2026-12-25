@@ -1542,7 +1542,7 @@ export interface TelegramPanel {
 /* ---------- /api/plugins (T-114): tools other people wrote, given to agents piece by piece ---------- */
 
 export type PluginKind = "url" | "npm" | "pypi" | "git";
-export type PluginState = "keys" | "check" | "approve" | "changed" | "broken" | "off" | "on";
+export type PluginState = "keys" | "settings" | "check" | "approve" | "changed" | "broken" | "off" | "on";
 
 export interface PluginTool {
   name: string;
@@ -1563,11 +1563,20 @@ export interface PluginView {
   kind: PluginKind;
   ref: string;
   version: string;
+  /** its folder in a git repository */
+  path?: string;
+  /** the command of its tools; empty when it has none */
   command: string[];
   hosts: string[];
   keys: { name: string; description?: string; set: boolean }[];
   tools: PluginTool[];
   projects: string[];
+  /** plain values, by project id ("" = the whole plugin) */
+  settings: { name: string; description?: string; per_project: boolean; values: Record<string, string> }[];
+  /** carries Baton's notifications */
+  channel?: { command: string[]; allowed: boolean; last_at?: string; error?: string };
+  /** proposes tasks on a schedule; runs are the last ones by project id */
+  trigger?: { command: string[]; every: string; allowed: boolean; per_day: number; runs: Record<string, { at?: string; error?: string }> };
   digest: string;
   state: PluginState;
   problem?: string;
@@ -1592,6 +1601,7 @@ export interface PluginInstall {
   keys?: string[];
   args?: string[];
   headers?: Record<string, string>;
+  path?: string;
 }
 
 /* ---------- /api/autopilot (T-51): work without the owner, switched on from a passkey session ---------- */
@@ -2273,7 +2283,11 @@ export const api = {
   removePlugin: (id: number) => request<PluginsView>("DELETE", `/api/plugins/${id}`),
   setPluginKey: (id: number, key: string, value: string) => request<PluginsView>("PUT", `/api/plugins/${id}/keys/${enc(key)}`, { value }),
   checkPlugin: (id: number) => request<PluginsView>("POST", `/api/plugins/${id}/check`),
-  approvePlugin: (id: number, digest: string, tools: string[]) => request<PluginsView>("POST", `/api/plugins/${id}/approve`, { digest, tools }),
+  approvePlugin: (id: number, digest: string, tools: string[], channel: boolean, trigger: boolean) =>
+    request<PluginsView>("POST", `/api/plugins/${id}/approve`, { digest, tools, channel, trigger }),
+  setPluginSetting: (id: number, name: string, project: string, value: string) => request<PluginsView>("PUT", `/api/plugins/${id}/settings/${enc(name)}`, { project, value }),
+  tryPluginChannel: (id: number) => request<{ titles: string[] }>("POST", `/api/plugins/${id}/try`, { part: "channel" }),
+  tryPluginTrigger: (id: number, project: string) => request<{ titles: string[] }>("POST", `/api/plugins/${id}/try`, { part: "trigger", project }),
   pluginOn: (id: number, on: boolean) => request<PluginsView>("POST", `/api/plugins/${id}/on`, { on }),
   pluginProject: (id: number, project: string, allowed: boolean) => request<PluginsView>("POST", `/api/plugins/${id}/projects`, { project, allowed }),
   /** T-51, server role (404 elsewhere, so null) */

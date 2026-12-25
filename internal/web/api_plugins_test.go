@@ -107,6 +107,8 @@ func TestPluginGivingNeedsAFreshPasskey(t *testing.T) {
 	for _, c := range [][3]string{
 		{"POST", "/api/plugins", farPlugin},
 		{"PUT", "/api/plugins/1/keys/TOKEN", `{"value":"x"}`},
+		{"PUT", "/api/plugins/1/settings/REPO", `{"value":"x"}`},
+		{"POST", "/api/plugins/1/try", `{"part":"channel"}`},
 		{"POST", "/api/plugins/1/check", ``},
 		{"POST", "/api/plugins/1/approve", `{"digest":"x","tools":[]}`},
 		{"POST", "/api/plugins/1/on", `{"on":true}`},
@@ -121,6 +123,47 @@ func TestPluginGivingNeedsAFreshPasskey(t *testing.T) {
 	e.call(t, "POST", "/api/plugins/1/on", `{"on":false}`, 200)
 	e.call(t, "POST", "/api/plugins/1/projects", `{"project":"`+id+`","allowed":false}`, 200)
 	e.call(t, "DELETE", "/api/plugins/1", "", 200)
+}
+
+func TestPluginPartsAndSettings(t *testing.T) {
+	e := newPluginEnv(t)
+	m, err := plugins.ParseManifest([]byte("name = \"gh\"\nversion = \"1\"\n[[setting]]\nname = \"REPO\"\nper_project = true\n[[setting]]\nname = \"LABEL\"\n[[trigger]]\ncommand = [\"./t\"]\nevery = \"15m\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Install(plugins.Package{Source: plugins.Source{Kind: plugins.KindGit, Ref: "https://git.example.com/a", Version: strings.Repeat("a", 40)}, Manifest: m}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	v := e.view(t)
+	p := v.Plugins[0]
+	if p.State != "settings" || p.Trigger == nil || p.Trigger.Allowed || p.Channel != nil || len(p.Command) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	id := v.Projects[0].ID
+	e.call(t, "PUT", "/api/plugins/1/settings/LABEL", `{"value":"bug"}`, 200)
+	e.call(t, "PUT", "/api/plugins/1/settings/LABEL", `{"project":"`+id+`","value":"bug"}`, 400) // not one of a project
+	e.call(t, "PUT", "/api/plugins/1/settings/REPO", `{"value":"a/b"}`, 400)                     // one of a project
+	e.call(t, "PUT", "/api/plugins/1/settings/REPO", `{"project":"nope","value":"a/b"}`, 400)
+	e.call(t, "PUT", "/api/plugins/1/settings/REPO", `{"project":"`+id+`","value":"a\nb"}`, 400)
+	e.call(t, "PUT", "/api/plugins/1/settings/REPO", `{"project":"`+id+`","value":"a/b"}`, 200)
+	p = e.view(t).Plugins[0]
+	if p.State != "approve" || p.Settings[0].Values[id] != "a/b" || p.Settings[1].Values[""] != "bug" {
+		t.Fatalf("%+v", p)
+	}
+	e.call(t, "POST", "/api/plugins/1/approve", `{"digest":"`+p.Digest+`","tools":[],"channel":true}`, 409) // it has none
+	e.call(t, "POST", "/api/plugins/1/approve", `{"digest":"`+p.Digest+`","tools":[],"trigger":true}`, 200)
+	if p = e.view(t).Plugins[0]; p.State != "on" || !p.Trigger.Allowed {
+		t.Errorf("%+v", p)
+	}
+	e.call(t, "POST", "/api/plugins/1/try", `{"part":"trigger","project":"`+id+`"}`, 400) // not allowed there
+	if _, err := e.s.DB.Exec(`UPDATE projects SET profile = ? WHERE id = ?`, e.s.Cfg.WorkProfileName, id); err != nil {
+		t.Fatal(err)
+	}
+	hidden := e.call(t, "POST", "/api/plugins/1/try", `{"part":"trigger","project":"`+id+`"}`, 400)
+	if unknown := e.call(t, "POST", "/api/plugins/1/try", `{"part":"trigger","project":"nope"}`, 400); string(unknown) != string(hidden) {
+		t.Errorf("an unknown project answers %s, a work project %s", unknown, hidden)
+	}
+	e.call(t, "POST", "/api/plugins/1/try", `{"part":"tool"}`, 400)
 }
 
 func TestPluginRefusals(t *testing.T) {

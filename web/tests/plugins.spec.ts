@@ -21,10 +21,10 @@ test("a plugin gets nothing until its key, its tools and a project are given one
   // nothing is ticked, and there is no project to pick before the approval
   await expect(c.getByRole("checkbox", { checked: true })).toHaveCount(0);
   await expect(c.getByRole("checkbox")).toHaveCount(2);
-  await expect(c.getByRole("button", { name: "Approve the tools of weather" })).toBeDisabled();
+  await expect(c.getByRole("button", { name: "Approve weather" })).toBeDisabled();
   await c.getByRole("checkbox", { name: /today/ }).check();
-  await c.getByRole("button", { name: "Approve the tools of weather" }).click();
-  const dlg = page.getByRole("dialog", { name: "Let agents use weather?" });
+  await c.getByRole("button", { name: "Approve weather" }).click();
+  const dlg = page.getByRole("dialog", { name: "Allow weather?" });
   await expect(dlg).toContainText("can include the project's code");
   await dlg.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(c.getByTestId("plugin-state")).toHaveText("On");
@@ -52,6 +52,33 @@ test("turning off and removing need no passkey, giving asks for one", async ({ p
   await c.getByRole("button", { name: "Remove library-docs" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove the plugin" }).click();
   await expect(c).toHaveCount(0);
+});
+
+test("a trigger is allowed, given a project and its setting, and tried before it files anything", async ({ page }) => {
+  await page.goto(PAGE);
+  const c = card(page, "github-issues");
+  await expect(c.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(c.getByRole("button", { name: "Start github-issues" })).toHaveCount(0);
+  await c.getByRole("checkbox", { name: "Propose tasks" }).check();
+  await c.getByRole("button", { name: "Approve github-issues" }).click();
+  const dlg = page.getByRole("dialog", { name: "Allow github-issues?" });
+  await expect(dlg).toContainText("held until you release them");
+  await dlg.getByRole("button", { name: "Approve", exact: true }).click();
+  await c.getByRole("checkbox", { name: "baton" }).click();
+  await expect(c.getByText("Starts when its settings are filled in.")).toBeVisible();
+  await expect(c.getByRole("button", { name: /would file/ })).toHaveCount(0);
+  await c.getByLabel("REPO of baton", { exact: true }).fill("example/web");
+  await c.getByRole("button", { name: "Save REPO of baton" }).click();
+  await c.getByRole("button", { name: "Show what github-issues would file in baton" }).click();
+  await expect(c.getByRole("status")).toContainText("2 new, nothing filed yet");
+});
+
+test("a channel is tried with a test message", async ({ page }) => {
+  await page.goto(PAGE);
+  const c = card(page, "pushover");
+  await expect(c.getByRole("group", { name: /Projects/ })).toHaveCount(0); // it has nothing to do with projects
+  await c.getByRole("button", { name: "Send a test through pushover" }).click();
+  await expect(c.getByRole("status")).toContainText("It took the message");
 });
 
 test("without slots only addresses can be added; a local Baton says where plugins run", async ({ page }) => {

@@ -157,7 +157,7 @@ func TestSlotKeepsNothingOfAnotherPlugin(t *testing.T) {
 func TestSlotRefusesAPackageItDoesNotHold(t *testing.T) {
 	sock := slotOf(t, &Host{})
 	st := startOf("server")
-	st.Source = Source{KindNPM, "server", "1.0.0"}
+	st.Source = Source{Kind: KindNPM, Ref: "server", Version: "1.0.0"}
 	_, err := StartSlot(t.Context(), sock, st, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "install it again") {
 		t.Errorf("got %v", err)
@@ -176,7 +176,7 @@ printf '#!/bin/sh\ncat "$HOME/args"; echo "$@"\n' > node_modules/.bin/tool; chmo
 		t.Fatal(err)
 	}
 	sock := slotOf(t, &Host{Path: bin + ":/usr/bin:/bin"})
-	st := Start{Key: "k", Source: Source{KindNPM, "@acme/tool", "1.2.3"}, Command: []string{"@acme/tool", "--stdio"}, Install: true}
+	st := Start{Key: "k", Source: Source{Kind: KindNPM, Ref: "@acme/tool", Version: "1.2.3"}, Command: []string{"@acme/tool", "--stdio"}, Install: true}
 	for range 2 { // the second start runs what the first installed
 		c, err := StartSlot(t.Context(), sock, st, nil, nil, nil)
 		if err != nil {
@@ -197,7 +197,7 @@ func TestPackageProgramPyPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(d, "entry_points.txt"), []byte("[console_scripts]\nmcp-server-time = x:main\n\n[other]\nevil = y\n"), 0o644)
-	p, err := packageProgram(Source{KindPyPI, "mcp-server-time", "1.0"}, dir)
+	p, err := packageProgram(Source{Kind: KindPyPI, Ref: "mcp-server-time", Version: "1.0"}, dir)
 	if err != nil || filepath.Base(p) != "mcp-server-time" {
 		t.Errorf("%q %v", p, err)
 	}

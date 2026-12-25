@@ -114,6 +114,8 @@ type Registry struct {
 	Alert func(title, body string)
 	// TelegramBase overrides the Bot API base URL (tests); "" = the real one.
 	TelegramBase string
+	// Plugins are the notification channels of plugins; nil = none.
+	Plugins *PluginChannels
 	// NoOwnLogins is set in the server role: runs there never use an
 	// engine's own Google or Antigravity login (keys only), so those
 	// connectors report not logged in.

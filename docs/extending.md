@@ -3,6 +3,8 @@
 Both are one adapter plus a few table entries. Open an issue first so nobody does the same work twice.
 
 Tools for agents need no change to Baton: write or reuse an MCP server, see [plugins.md](plugins.md).
+Neither does something that proposes tasks (a trigger) or carries notifications somewhere new (a channel): both can be
+plugins, with working examples in [examples/plugins](../examples/plugins).
 
 ## A notification channel
 

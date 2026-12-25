@@ -25,6 +25,9 @@ type Start struct {
 	Env []string `json:"env,omitempty"`
 	// Install fetches a package (npm, PyPI). Without it a slot only runs what it installed under Key before.
 	Install bool `json:"install,omitempty"`
+	// Once runs a program that gets Input as its whole standard input and ends by itself.
+	Once  bool   `json:"once,omitempty"`
+	Input []byte `json:"input,omitempty"`
 	// FilesSize is the length of the tar archive that follows (git sources).
 	FilesSize int64 `json:"files_size,omitempty"`
 }
@@ -33,12 +36,14 @@ const (
 	goByte   = 'G'
 	maxStart = 1 << 20
 	maxFrame = 64 << 10
+	// noExitCode is the exit code of a program that was ended.
+	noExitCode = 255
 	// frames from the slot
 	frameHello = 'H' // the slot is free and listens
 	frameReady = 'R' // prepared; waits for goByte
 	frameError = 'E' // could not start; the payload says why
 	frameOut   = 'O' // standard output
-	frameExit  = 'X' // the program ended; the payload is the end of its standard error
+	frameExit  = 'X' // the program ended; the payload is its exit code (one byte, 255 = none) and the end of its standard error
 )
 
 func writeStart(w io.Writer, s Start, files io.Reader) error {

@@ -53,6 +53,20 @@ func TestSandbox(t *testing.T) {
 		t.Fatalf("a well-behaved plugin does not work: %q", out)
 	}
 
+	// a one-shot gets its whole input and its end, and its exit code comes back
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	st := startOf("./s")
+	st.Key, st.Once, st.Input = "once", true, []byte("hello\n")
+	c1, err := StartSlot(ctx, one, st, tarOf(t, map[string]string{"s": "#!/bin/bash\ncat; echo why >&2; exit 7\n"}), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := io.ReadAll(c1); string(out) != "hello\n" || c1.Code() != 7 || c1.Tail() != "why\n" {
+		t.Errorf("one-shot: %q, code %d, %q", out, c1.Code(), c1.Tail())
+	}
+	_ = c1.Close()
+
 	// a neighbour holds a key in memory, in its environment and in a file while the hostile one looks around
 	n := start(two, "neighbour", "echo $K > $HOME/key; echo up; sleep 60\n", "K=NEIGHBOUR-KEY")
 	defer func() { _ = n.Close() }()
@@ -171,7 +185,7 @@ func TestSandboxPackages(t *testing.T) {
 			if p, err = m.Check(t.Context(), p.ID); err != nil {
 				t.Fatal(err)
 			}
-			if err := errors.Join(m.Store.Approve(p.ID, p.Digest, []string{tc.tool}, "owner"), m.Store.AllowProject(p.ID, "proj", "owner")); err != nil {
+			if err := errors.Join(m.Store.Approve(p.ID, p.Digest, []string{tc.tool}, Parts{}, "owner"), m.Store.AllowProject(p.ID, "proj", "owner")); err != nil {
 				t.Fatal(err)
 			}
 			began := time.Now()

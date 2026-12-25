@@ -39,6 +39,50 @@ type Plugin struct {
 	Problem                            string
 	Tools                              []StoredTool
 	Projects                           []string
+	// ChannelOK and TriggerOK are the owner's ticks for those parts.
+	ChannelOK, TriggerOK bool
+	// ChannelAt and ChannelError tell how the last message went.
+	ChannelAt    time.Time
+	ChannelError string
+	// Settings are the values by project ("" = the whole plugin) and name.
+	Settings map[string]map[string]string
+	// Runs are the trigger's last runs by project.
+	Runs map[string]TriggerRun
+}
+
+// TriggerRun is how a trigger's last run for a project went.
+type TriggerRun struct {
+	At    time.Time
+	Error string
+	// Fails counts failed runs in a row.
+	Fails int
+}
+
+// Parts are the owner's ticks besides the tools.
+type Parts struct{ Channel, Trigger bool }
+
+// HasMCP, HasChannel and HasTrigger say what the plugin is made of.
+func (p Plugin) HasMCP() bool     { return len(p.Manifest.MCP) > 0 }
+func (p Plugin) HasChannel() bool { return len(p.Manifest.Channels) > 0 }
+func (p Plugin) HasTrigger() bool { return len(p.Manifest.Triggers) > 0 }
+
+// Carries reports whether Baton's messages may go through the plugin now.
+func (p Plugin) Carries() bool { return p.Usable() && p.HasChannel() && p.ChannelOK }
+
+// Proposes reports whether the plugin may propose tasks for the project now.
+func (p Plugin) Proposes(projectID string) bool {
+	return p.Usable() && p.HasTrigger() && p.TriggerOK && slices.Contains(p.Projects, projectID)
+}
+
+// MissingSettings lists the settings without a value, for the whole plugin (projectID "") or for one project.
+func (p Plugin) MissingSettings(projectID string) []string {
+	var out []string
+	for _, s := range p.Manifest.Settings {
+		if s.PerProject == (projectID != "") && p.Settings[projectID][s.Name] == "" {
+			out = append(out, s.Name)
+		}
+	}
+	return out
 }
 
 // StoredTool is a tool with the owner's answer.
@@ -128,8 +172,8 @@ func (s *Store) Reserve(src Source, m Manifest, who string) (Plugin, error) {
 				return fmt.Errorf("all %d slots are taken; remove a plugin first", Slots)
 			}
 		}
-		res, err := tx.Exec(`INSERT INTO plugins (name, source_kind, source_ref, source_version, manifest, slot, digest, created, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.Name, src.Kind, src.Ref, src.Version, string(mj), slot, Digest(src, m, nil), s.now().Unix(), who)
+		res, err := tx.Exec(`INSERT INTO plugins (name, source_kind, source_ref, source_version, source_path, manifest, slot, digest, created, created_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.Name, src.Kind, src.Ref, src.Version, src.Path, string(mj), slot, Digest(src, m, nil), s.now().Unix(), who)
 		if err != nil {
 			return err
 		}
@@ -200,12 +244,12 @@ func (s *Store) SetTools(id int64, tools []Tool) (lapsed bool, err error) {
 }
 
 // Approve records the owner's yes to exactly digest with the named tools, and turns the plugin on.
-func (s *Store) Approve(id int64, digest string, tools []string, who string) error {
+func (s *Store) Approve(id int64, digest string, tools []string, parts Parts, who string) error {
 	p, err := s.Get(id)
 	if err != nil {
 		return err
 	}
-	if digest == "" || p.Digest != digest || len(p.Tools) == 0 {
+	if digest == "" || p.Digest != digest || p.HasMCP() && len(p.Tools) == 0 || parts.Channel && !p.HasChannel() || parts.Trigger && !p.HasTrigger() {
 		return ErrChanged
 	}
 	for i, n := range tools {
@@ -215,8 +259,8 @@ func (s *Store) Approve(id int64, digest string, tools []string, who string) err
 	}
 	err = s.tx(func(tx *sql.Tx) error {
 		// only while nothing changed since Get
-		res, err := tx.Exec(`UPDATE plugins SET approved_digest = digest, approved_by = ?, approved_at = ?, is_on = 1, problem = '' WHERE id = ? AND digest = ?`,
-			who, s.now().Unix(), id, digest)
+		res, err := tx.Exec(`UPDATE plugins SET approved_digest = digest, approved_by = ?, approved_at = ?, is_on = 1, problem = '', allow_channel = ?, allow_trigger = ? WHERE id = ? AND digest = ?`,
+			who, s.now().Unix(), parts.Channel, parts.Trigger, id, digest)
 		if err != nil {
 			return err
 		}
@@ -234,7 +278,7 @@ func (s *Store) Approve(id int64, digest string, tools []string, who string) err
 	if err != nil {
 		return err
 	}
-	s.event(p.Manifest.Name, "approved by %s with %d of %d tools", who, len(tools), len(p.Tools))
+	s.event(p.Manifest.Name, "approved by %s with %d of %d tools, channel %t, trigger %t", who, len(tools), len(p.Tools), parts.Channel, parts.Trigger)
 	return nil
 }
 
@@ -334,7 +378,7 @@ func (s *Store) Get(id int64) (Plugin, error) {
 func (s *Store) List() ([]Plugin, error) { return s.list(``) }
 
 func (s *Store) list(where string, args ...any) ([]Plugin, error) {
-	rows, err := s.DB.Query(`SELECT id, source_kind, source_ref, source_version, manifest, slot, is_on, digest, approved_digest, approved_by, approved_at, problem, created
+	rows, err := s.DB.Query(`SELECT id, source_kind, source_ref, source_version, source_path, manifest, slot, is_on, digest, approved_digest, approved_by, approved_at, problem, created, allow_channel, allow_trigger, channel_at, channel_error
 		FROM plugins `+where+` ORDER BY name`, args...)
 	if err != nil {
 		return nil, err
@@ -344,8 +388,9 @@ func (s *Store) list(where string, args ...any) ([]Plugin, error) {
 		var p Plugin
 		var mj string
 		var slot sql.NullInt64
-		var at, created int64
-		if err := rows.Scan(&p.ID, &p.Source.Kind, &p.Source.Ref, &p.Source.Version, &mj, &slot, &p.On, &p.Digest, &p.ApprovedDigest, &p.ApprovedBy, &at, &p.Problem, &created); err != nil {
+		var at, created, sent int64
+		if err := rows.Scan(&p.ID, &p.Source.Kind, &p.Source.Ref, &p.Source.Version, &p.Source.Path, &mj, &slot, &p.On, &p.Digest, &p.ApprovedDigest, &p.ApprovedBy, &at, &p.Problem, &created,
+			&p.ChannelOK, &p.TriggerOK, &sent, &p.ChannelError); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -356,6 +401,9 @@ func (s *Store) list(where string, args ...any) ([]Plugin, error) {
 		p.Slot, p.Created = int(slot.Int64), time.Unix(created, 0)
 		if at > 0 {
 			p.ApprovedAt = time.Unix(at, 0)
+		}
+		if sent > 0 {
+			p.ChannelAt = time.Unix(sent, 0)
 		}
 		out = append(out, p)
 	}
@@ -401,7 +449,10 @@ func (s *Store) fill(p *Plugin) error {
 		}
 		p.Projects = append(p.Projects, id)
 	}
-	return errors.Join(rows.Err(), rows.Close())
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	return s.fillParts(p)
 }
 
 // SecretName is the credentials store's name of a plugin's key. A plugin's name holds no double dash, so the

@@ -140,7 +140,7 @@ func buildServe(ctx context.Context, e *env, log *slog.Logger, port int, deps se
 	var reg *connectors.Registry
 	var tg notify.Sender
 	if cfg.Role == config.RoleServer {
-		reg = &connectors.Registry{DB: e.db, Creds: creds, HTTP: deps.HTTP, Defaults: connectors.DefaultsFromConfig(cfg), Log: log,
+		reg = &connectors.Registry{Plugins: &connectors.PluginChannels{}, DB: e.db, Creds: creds, HTTP: deps.HTTP, Defaults: connectors.DefaultsFromConfig(cfg), Log: log,
 			NoAccess: cfg.Role == config.RoleServer && cfg.Server.IdentityMode() == config.IdentityPasskey}
 		f := reg.Fanout(reg.Notifier(cfg.Server.PublicHost), cfg.Server.PublicHost, cfg.Policy(), workNames(e.db, cfg), log)
 		f.Background, f.Retry = true, []time.Duration{30 * time.Second, 5 * time.Minute, 30 * time.Minute}
@@ -217,7 +217,7 @@ func buildServe(ctx context.Context, e *env, log *slog.Logger, port int, deps se
 		if err := s.wireEgress(ctx, e, log, deps); err != nil {
 			return nil, err
 		}
-		if err := s.wireAgentTools(e, log, deps, creds, sender); err != nil {
+		if err := s.wireAgentTools(e, log, deps, creds, reg, sender); err != nil {
 			return nil, err
 		}
 		s.onBacklog = s.wireServer(ctx, e, log, deps, creds, reg, sender)

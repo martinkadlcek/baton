@@ -251,3 +251,44 @@ func TestMatrixRepeatKeepsItsID(t *testing.T) {
 		t.Errorf("transactions %v", seen)
 	}
 }
+
+type slowSender struct{ gate, got chan string }
+
+func (s slowSender) Slow() bool { return true }
+func (s slowSender) Send(_, body string) error {
+	<-s.gate
+	s.got <- body
+	return nil
+}
+
+// On the server nobody waits for a slow channel once another one has the message; alone it is waited for.
+func TestFanoutDoesNotWaitForASlowChannel(t *testing.T) {
+	s := slowSender{make(chan string), make(chan string, 1)}
+	f := Fanout{Background: true, First: Named{"telegram", SenderFunc(func(string, string) error { return nil })}, Extra: func() []Named { return []Named{{"plugin", s}} }}
+	if err := f.Send("t", "hello"); err != nil { // would hang here
+		t.Fatal(err)
+	}
+	close(s.gate)
+	if got := <-s.got; got != "hello" {
+		t.Errorf("got %q", got)
+	}
+	f.First = Named{}
+	if err := f.Send("t", "alone"); err != nil || <-s.got != "alone" {
+		t.Errorf("alone: %v", err)
+	}
+	// one that hangs takes no place from the retries of the others
+	hung := slowSender{make(chan string), make(chan string, 200)}
+	f = Fanout{Background: true, RetryAll: true, Extra: func() []Named { return []Named{{"plugin", hung}} }}
+	for range maxWaiting + 10 {
+		if err := f.Send("t", "x"); err != nil { // handed over: no failure
+			t.Fatal(err)
+		}
+	}
+	if n, w := slowWaiting.Load(), waiting.Load(); n != maxSlow || w != 0 {
+		t.Errorf("%d slow, %d others wait", n, w)
+	}
+	close(hung.gate)
+	for range maxSlow {
+		<-hung.got
+	}
+}

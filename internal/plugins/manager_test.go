@@ -39,17 +39,14 @@ var hostileOnce = sync.OnceValues(func() ([]byte, error) {
 
 type rig struct {
 	*Manager
-	alerts []string
-	id     int64
+	alertMu sync.Mutex // not mu: that would hide the Manager's
+	alerts  []string
+	id      int64
 }
 
-// newRig installs, checks and approves the hostile plugin (every tool) for project "proj".
-func newRig(t *testing.T, mode string) *rig {
+// newManager is a Manager whose slot 1 is a Host in this process.
+func newManager(t *testing.T) *rig {
 	t.Helper()
-	bin, err := hostileOnce()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir, err := os.MkdirTemp("", "bm")
 	if err != nil {
 		t.Fatal(err)
@@ -67,8 +64,19 @@ func newRig(t *testing.T, mode string) *rig {
 	}
 	t.Cleanup(g.Close)
 	r.Manager = &Manager{Store: testStore(t), Creds: credentials.NewMemory(), Gates: g, Sockets: dir, Files: t.TempDir(),
-		CallTimeout: 5 * time.Second, Alert: func(_, body string) { r.alerts = append(r.alerts, body) }}
+		CallTimeout: 5 * time.Second, Alert: func(_, body string) { r.alertMu.Lock(); defer r.alertMu.Unlock(); r.alerts = append(r.alerts, body) }}
 	t.Cleanup(r.Close)
+	return r
+}
+
+// newRig installs, checks and approves the hostile plugin (every tool) for project "proj".
+func newRig(t *testing.T, mode string) *rig {
+	t.Helper()
+	bin, err := hostileOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newManager(t)
 	m := testManifest("hostile")
 	m.MCP[0].Command = []string{"./h"}
 	m.Secrets = []Secret{{Name: "API_KEY"}, {Name: "MODE"}}
@@ -95,7 +103,7 @@ func (r *rig) approve(t *testing.T) Plugin {
 	for _, x := range p.Tools {
 		names = append(names, x.Name)
 	}
-	if err := r.Store.Approve(p.ID, p.Digest, names, "owner"); err != nil {
+	if err := r.Store.Approve(p.ID, p.Digest, names, Parts{}, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Store.AllowProject(p.ID, "proj", "owner"); err != nil {
@@ -126,7 +134,7 @@ func TestCallNeedsEveryPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("after the check")
-	if err := r.Store.Approve(p.ID, p.Digest, []string{"echo"}, "owner"); err != nil {
+	if err := r.Store.Approve(p.ID, p.Digest, []string{"echo"}, Parts{}, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	refused("approved, but for no project")
@@ -332,7 +340,7 @@ func TestAddress(t *testing.T) {
 	if p, err = m.Check(t.Context(), p.ID); err != nil || len(p.Tools) != 1 {
 		t.Fatalf("check: %+v %v", p, err)
 	}
-	if err := errors.Join(m.Store.Approve(p.ID, p.Digest, []string{"now"}, "owner"), m.Store.AllowProject(p.ID, "proj", "owner")); err != nil {
+	if err := errors.Join(m.Store.Approve(p.ID, p.Digest, []string{"now"}, Parts{}, "owner"), m.Store.AllowProject(p.ID, "proj", "owner")); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := m.Call(t.Context(), "proj", "p_far_now", nil, nil); err != nil || !strings.Contains(out, "noon") {
@@ -410,7 +418,7 @@ func TestPermissionTakenBackWhileItStarts(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return r.Store.Approve(r.id, p.Digest, nil, "owner")
+			return r.Store.Approve(r.id, p.Digest, nil, Parts{}, "owner")
 		},
 		"the caller": nil,
 	} {
@@ -587,7 +595,7 @@ func TestACallDoesNotWaitForALongCheck(t *testing.T) {
 	defer unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := r.starting(ctx, r.id); err == nil || !strings.Contains(err.Error(), "being checked") {
+	if _, err := r.starting(ctx, r.id); !errors.Is(err, errBusy) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -630,7 +638,7 @@ func TestManyCallsToAnAddressWaitTheirTurn(t *testing.T) {
 	if p, err = m.Check(t.Context(), p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(m.Store.Approve(p.ID, p.Digest, []string{"nap"}, "owner"), m.Store.AllowProject(p.ID, "proj", "owner")); err != nil {
+	if err := errors.Join(m.Store.Approve(p.ID, p.Digest, []string{"nap"}, Parts{}, "owner"), m.Store.AllowProject(p.ID, "proj", "owner")); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

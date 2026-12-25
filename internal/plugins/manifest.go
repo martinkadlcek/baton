@@ -7,12 +7,14 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,6 +34,9 @@ const (
 	maxHosts       = 20
 	maxArgs        = 40
 	maxArg         = 1000
+	maxSettings    = 10
+	minEvery       = 5 * time.Minute
+	maxEvery       = 24 * time.Hour
 )
 
 // Manifest is baton-plugin.toml.
@@ -40,10 +45,43 @@ type Manifest struct {
 	Version     string `toml:"version" json:"version"`
 	Description string `toml:"description" json:"description"`
 	// Baton is the oldest Baton it works with, ">=0.4" ("" = any).
-	Baton   string      `toml:"baton" json:"baton,omitempty"`
-	Secrets []Secret    `toml:"secret" json:"secrets,omitempty"`
-	Network Network     `toml:"network" json:"network"`
-	MCP     []MCPServer `toml:"mcp" json:"mcp"`
+	Baton   string   `toml:"baton" json:"baton,omitempty"`
+	Secrets []Secret `toml:"secret" json:"secrets,omitempty"`
+	Network Network  `toml:"network" json:"network"`
+	// Settings are values the owner types in that are not secret, such as the repository to watch.
+	Settings []Setting   `toml:"setting" json:"settings,omitempty"`
+	MCP      []MCPServer `toml:"mcp" json:"mcp"`
+	Channels []Channel   `toml:"channel" json:"channels,omitempty"`
+	Triggers []Trigger   `toml:"trigger" json:"triggers,omitempty"`
+}
+
+// Setting is a plain value; the plugin gets it as an environment variable of that name.
+type Setting struct {
+	Name string `toml:"name" json:"name"`
+	Help string `toml:"help" json:"help,omitempty"`
+	// PerProject asks for one value for every project the plugin is allowed in (triggers only).
+	PerProject bool `toml:"per_project" json:"per_project,omitempty"`
+}
+
+// Channel is a program that carries one of Baton's messages somewhere: {"id", "text"} on stdin, exit code 0 = sent.
+type Channel struct {
+	Command []string `toml:"command" json:"command"`
+}
+
+// Trigger is a program that proposes tasks: it runs once for every allowed project and prints one JSON task a line.
+type Trigger struct {
+	Command []string `toml:"command" json:"command"`
+	// Every is how often it runs, "15m" (5 minutes to a day).
+	Every string `toml:"every" json:"every"`
+}
+
+// Interval is Every as a duration (a validated manifest always has one).
+func (t Trigger) Interval() time.Duration {
+	d, err := time.ParseDuration(t.Every)
+	if err != nil || d < minEvery {
+		return maxEvery
+	}
+	return d
 }
 
 // Secret is a key the owner types in; the plugin gets it as an environment variable of that name.
@@ -66,17 +104,18 @@ type MCPServer struct {
 }
 
 var (
-	nameRe      = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	secretRe    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
-	versionRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
-	headerRe    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,63}$`)
-	secretVar   = regexp.MustCompile(`\$\{([^}]*)\}`)
-	keyHeaderRe = regexp.MustCompile(`(?i)auth|key|token|secret|cookie|password`)
-	batonRe     = regexp.MustCompile(`^>=\s*([0-9]+)\.([0-9]+)(?:\.([0-9]+))?$`)
+	nameRe       = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	secretRe     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
+	versionRe    = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
+	headerRe     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,63}$`)
+	secretVar    = regexp.MustCompile(`\$\{([^}]*)\}`)
+	keyHeaderRe  = regexp.MustCompile(`(?i)auth|key|token|secret|cookie|password`)
+	keySettingRe = regexp.MustCompile(`(^|_)(AUTH|KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASS)(_|$)`)
+	batonRe      = regexp.MustCompile(`^>=\s*([0-9]+)\.([0-9]+)(?:\.([0-9]+))?$`)
 )
 
 // laterParts are parts of the design this Baton does not run yet.
-var laterParts = []string{"channel", "trigger", "skill", "routine", "engine"}
+var laterParts = []string{"skill", "routine", "engine"}
 
 // reservedEnv are names a secret may not take: they steer the program loader, the proxy or the slot itself.
 func reservedEnv(n string) bool {
@@ -105,7 +144,7 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if un := md.Undecoded(); len(un) > 0 {
 		k := un[0]
 		if slices.Contains(laterParts, k[0]) {
-			return Manifest{}, fmt.Errorf("%s: [[%s]] is not supported by this version of Baton (only [[mcp]] is)", ManifestFile, k[0])
+			return Manifest{}, fmt.Errorf("%s: [[%s]] is not supported by this version of Baton (only [[mcp]], [[channel]] and [[trigger]] are)", ManifestFile, k[0])
 		}
 		return Manifest{}, fmt.Errorf("%s: unknown key %q", ManifestFile, k.String())
 	}
@@ -168,10 +207,72 @@ func (m Manifest) Validate() error {
 			return err
 		}
 	}
-	if len(m.MCP) != 1 {
-		return errors.New("want exactly one [[mcp]] part")
+	return m.validateParts(seen)
+}
+
+// validateParts checks what the plugin is made of; seen holds the names of its secrets.
+func (m Manifest) validateParts(seen map[string]bool) error {
+	if len(m.Settings) > maxSettings {
+		return fmt.Errorf("at most %d settings", maxSettings)
 	}
-	return m.MCP[0].validate(m, seen)
+	names := maps.Clone(seen)
+	for _, s := range m.Settings {
+		switch {
+		case !secretRe.MatchString(s.Name):
+			return fmt.Errorf("setting %q: want an environment variable name in capitals", s.Name)
+		case reservedEnv(s.Name):
+			return fmt.Errorf("setting %q: that name is reserved", s.Name)
+		case keySettingRe.MatchString(s.Name):
+			return fmt.Errorf("setting %q sounds like a key: declare it as a [[secret]]", s.Name)
+		case names[s.Name]:
+			return fmt.Errorf("%q is there twice", s.Name)
+		case !oneLine(s.Help) || utf8.RuneCountInString(s.Help) > maxDescription:
+			return fmt.Errorf("setting %s: help must be one line of at most %d characters", s.Name, maxDescription)
+		case s.PerProject && (len(m.Triggers) == 0 || len(m.MCP) > 0 || len(m.Channels) > 0):
+			return fmt.Errorf("setting %s: per_project works only in a plugin that is a [[trigger]] and nothing else", s.Name)
+		}
+		names[s.Name] = true
+	}
+	switch {
+	case len(m.MCP)+len(m.Channels)+len(m.Triggers) == 0:
+		return errors.New("want at least one part: [[mcp]], [[channel]] or [[trigger]]")
+	case len(m.MCP) > 1 || len(m.Channels) > 1 || len(m.Triggers) > 1:
+		return errors.New("want at most one part of each kind")
+	case m.Remote() && (len(m.Channels)+len(m.Triggers) > 0 || len(m.Settings) > 0):
+		return errors.New("an [[mcp]] address goes without other parts and settings")
+	}
+	for _, c := range m.Channels {
+		if err := checkCommand("channel", c.Command); err != nil {
+			return err
+		}
+	}
+	for _, t := range m.Triggers {
+		if err := checkCommand("trigger", t.Command); err != nil {
+			return err
+		}
+		if d, err := time.ParseDuration(t.Every); err != nil || d < minEvery || d > maxEvery || !oneLine(t.Every) {
+			return errors.New(`[[trigger]]: every: want "5m" to "24h"`)
+		}
+	}
+	for _, s := range m.MCP {
+		return s.validate(m, seen)
+	}
+	return nil
+}
+
+func checkCommand(part string, cmd []string) error {
+	if len(cmd) == 0 {
+		return fmt.Errorf("[[%s]]: want a command", part)
+	}
+	if len(cmd) > maxArgs {
+		return fmt.Errorf("[[%s]]: at most %d arguments", part, maxArgs)
+	}
+	for _, a := range cmd {
+		if a == "" || len(a) > maxArg || !oneLine(a) {
+			return fmt.Errorf("[[%s]]: a command argument is empty, too long or not one line", part)
+		}
+	}
+	return nil
 }
 
 // checkHost accepts what the egress proxy can enforce and refuses a wildcard for a whole public suffix
@@ -203,15 +304,7 @@ func (s MCPServer) validate(m Manifest, secrets map[string]bool) error {
 		if len(s.Headers) > 0 {
 			return errors.New("[[mcp]]: headers go with url")
 		}
-		if len(s.Command) > maxArgs {
-			return fmt.Errorf("[[mcp]]: at most %d arguments", maxArgs)
-		}
-		for _, a := range s.Command {
-			if a == "" || len(a) > maxArg || !oneLine(a) {
-				return errors.New("[[mcp]]: a command argument is empty, too long or not one line")
-			}
-		}
-		return nil
+		return checkCommand("mcp", s.Command)
 	case s.URL == "":
 		return errors.New("[[mcp]]: want a command or a url")
 	}

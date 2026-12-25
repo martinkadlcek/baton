@@ -13,6 +13,7 @@ func TestRunCauseBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
+		`DROP TABLE plugin_filed`, `DROP TABLE plugin_triggers`, `DROP TABLE plugin_settings`, `DELETE FROM goose_db_version WHERE version_id = 34`,
 		`DROP TABLE plugin_projects`, `DROP TABLE plugin_tools`, `DROP TABLE plugins`, `DELETE FROM goose_db_version WHERE version_id = 33`,
 		`DELETE FROM goose_db_version WHERE version_id = 32`,
 		`DROP TABLE reminders`, `DELETE FROM goose_db_version WHERE version_id = 31`,

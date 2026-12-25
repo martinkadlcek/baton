@@ -21,6 +21,7 @@ type Conn struct {
 	rest []byte
 	mu   sync.Mutex
 	tail string
+	code int
 	done sync.Once
 }
 
@@ -71,7 +72,7 @@ func StartSlot(ctx context.Context, socket string, st Start, files []byte, free,
 		return nil, ctx.Err()
 	}
 	ok = true
-	return &Conn{c: c, r: r}, nil
+	return &Conn{c: c, r: r, code: noExitCode}, nil
 }
 
 func (c *Conn) Read(p []byte) (int, error) {
@@ -85,7 +86,10 @@ func (c *Conn) Read(p []byte) (int, error) {
 			c.rest = b
 		case frameExit:
 			c.mu.Lock()
-			c.tail = string(b)
+			c.code, c.tail = noExitCode, ""
+			if len(b) > 0 {
+				c.code, c.tail = int(b[0]), string(b[1:])
+			}
 			c.mu.Unlock()
 			return 0, io.EOF
 		default:
@@ -107,6 +111,13 @@ func (c *Conn) Close() error {
 	var err error
 	c.done.Do(func() { err = c.c.Close() })
 	return err
+}
+
+// Code is the program's exit code once it has ended (noExitCode before, and when it was ended).
+func (c *Conn) Code() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.code
 }
 
 // Tail is the end of the program's standard error once it has ended ("" before). It is the program's text:

@@ -7,15 +7,17 @@ import "./autopilot.css";
 import "./plugins.css";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+type Ask = <T>(fn: () => Promise<T>) => Promise<T>;
 type Act = (fn: () => Promise<PluginsView>) => Promise<void>;
 
 const STATE: Record<PluginState, { label: string; status: string; next: string }> = {
   keys: { label: "Needs a key", status: "failing", next: "Paste its keys below." },
+  settings: { label: "Needs a setting", status: "failing", next: "Fill in its settings below." },
   check: { label: "Not started yet", status: "unset", next: "Start it once, so you can see which tools it offers." },
-  approve: { label: "Waiting for you", status: "review", next: "Tick the tools agents may use, then approve." },
-  changed: { label: "Stopped: it changed", status: "failing", next: "It no longer offers what you approved. Look at the marked tools and approve again, or remove it." },
+  approve: { label: "Waiting for you", status: "review", next: "Tick what it may do, then approve." },
+  changed: { label: "Stopped: it changed", status: "failing", next: "It no longer offers what you approved. Look at what is marked and approve again, or remove it." },
   broken: { label: "Stopped: a problem", status: "failing", next: "Baton could not use what it offers now. Check it again after its author has fixed it, or remove it." },
-  off: { label: "Off", status: "unset", next: "Your approval is kept. Turn it on to let agents use it again." },
+  off: { label: "Off", status: "unset", next: "Your approval is kept. Turn it on to use it again." },
   on: { label: "On", status: "ok", next: "" },
 };
 
@@ -36,7 +38,7 @@ const words = (s: string) => s.split(/[\s,]+/).filter(Boolean);
 
 function Add({ programs, act }: { programs: boolean; act: Act }) {
   const [kind, setKind] = useState<PluginKind>("url");
-  const [f, setF] = useState({ ref: "", version: "", name: "", hosts: "", keys: "", args: "", header: "Authorization", value: "" });
+  const [f, setF] = useState({ ref: "", version: "", name: "", hosts: "", keys: "", args: "", header: "Authorization", value: "", path: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const k = KINDS.find((x) => x.kind === kind)!;
@@ -51,6 +53,7 @@ function Add({ programs, act }: { programs: boolean; act: Act }) {
       body.name = f.name.trim();
       body.keys = words(f.keys);
     }
+    if (kind === "git" && f.path.trim()) body.path = f.path.trim();
     if (kind === "url" && f.value.trim()) body.headers = { [f.header.trim()]: f.value.trim() };
     if (kind === "npm" || kind === "pypi") {
       body.hosts = words(f.hosts);
@@ -58,7 +61,7 @@ function Add({ programs, act }: { programs: boolean; act: Act }) {
     }
     try {
       await act(() => api.installPlugin(body));
-      setF({ ref: "", version: "", name: "", hosts: "", keys: "", args: "", header: "Authorization", value: "" });
+      setF({ ref: "", version: "", name: "", hosts: "", keys: "", args: "", header: "Authorization", value: "", path: "" });
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -86,6 +89,12 @@ function Add({ programs, act }: { programs: boolean; act: Act }) {
           <label className="ap-field">
             <span>{kind === "git" ? "Commit" : "Version"}</span>
             <input className="field" value={f.version} required placeholder={k.version} onChange={set("version")} />
+          </label>
+        )}
+        {kind === "git" && (
+          <label className="ap-field">
+            <span>Folder in it (optional)</span>
+            <input className="field" value={f.path} placeholder="plugins/weather" onChange={set("path")} />
           </label>
         )}
         {kind !== "git" && (
@@ -181,13 +190,114 @@ function KeyRow({ p, name, help, isSet, act }: { p: PluginView; name: string; he
   );
 }
 
-function Tools({ p, act }: { p: PluginView; act: Act }) {
+/** One plain setting; `project` is "" for one of the whole plugin. */
+function SettingRow({ p, s, project, where, act }: { p: PluginView; s: PluginView["settings"][number]; project: string; where: string; act: Act }) {
+  const now = s.values[project] ?? "";
+  const [value, setValue] = useState(now);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="ap-row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError(null);
+        act(() => api.setPluginSetting(p.id, s.name, project, value.trim())).catch((err: unknown) => setError(errText(err)));
+      }}
+    >
+      <span className="mono">{s.name}</span>
+      {!now && (
+        <span className="pill" data-status="failing">
+          Missing
+        </span>
+      )}
+      <input className="field pl-key" aria-label={`${s.name} of ${where}`} value={value} onChange={(e) => setValue(e.target.value)} />
+      <button type="submit" className="btn btn--sm" disabled={value.trim() === now} aria-label={`Save ${s.name} of ${where}`}>
+        Save
+      </button>
+      {s.description && <span className="muted ap-note">{s.description}</span>}
+      {error && (
+        <span className="error-note" role="alert">
+          {error}
+        </span>
+      )}
+    </form>
+  );
+}
+
+/** Runs a part once without consequences: a test message, or what a trigger would file. */
+function Try({ label, ariaLabel, go, said }: { label: string; ariaLabel: string; go: () => Promise<{ titles: string[] }>; said: (titles: string[]) => string }) {
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState<{ text: string; bad: boolean } | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn--sm"
+        disabled={busy}
+        aria-label={ariaLabel}
+        onClick={() => {
+          setBusy(true);
+          setOut(null);
+          go()
+            .then(
+              (r) => setOut({ text: said(r.titles), bad: false }),
+              (e: unknown) => setOut({ text: errText(e), bad: true }),
+            )
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? "Trying…" : label}
+      </button>
+      {out && (
+        <span className={out.bad ? "error-note" : "ap-note pl-said"} role={out.bad ? "alert" : "status"}>
+          {out.text}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Approve({ p, act }: { p: PluginView; act: Act }) {
   // Nothing is ticked for a tool the owner has not approved in exactly this form.
   const [picked, setPicked] = useState<Set<string>>(() => new Set(p.tools.filter((t) => t.allowed && !t.new).map((t) => t.name)));
+  const [channel, setChannel] = useState(p.channel?.allowed ?? false);
+  const [trigger, setTrigger] = useState(p.trigger?.allowed ?? false);
   const before = p.approved_at !== undefined;
+  const parts = [
+    picked.size > 0 && `${picked.size} ${picked.size === 1 ? "tool" : "tools"}`,
+    channel && "notifications",
+    trigger && "tasks",
+  ].filter(Boolean);
+  const does = [
+    picked.size > 0 && `Agents in the projects you allow can then use ${[...picked].join(", ")}. Whatever an agent sends it leaves Baton, and that can include the project's code.`,
+    channel && "Baton's notifications then go through it too; its author's program reads them. Those about work projects say only \"Open Baton\".",
+    trigger && `It can then propose tasks in the projects you allow, at most ${p.trigger?.per_day ?? 0} a day. They stay held until you release them.`,
+  ].filter(Boolean);
   return (
     <div className="ap-card">
-      <ul className="pl-tools" aria-label={`Tools of ${p.name}`}>
+      <ul className="pl-tools" aria-label={`What ${p.name} can do`}>
+        {p.channel && (
+          <li>
+            <label>
+              <input type="checkbox" checked={channel} onChange={(e) => setChannel(e.target.checked)} />
+              Carry Baton&apos;s notifications
+            </label>
+            <p className="ap-note muted pl-desc">
+              Runs <span className="mono">{p.channel.command.join(" ")}</span> for every message.
+            </p>
+          </li>
+        )}
+        {p.trigger && (
+          <li>
+            <label>
+              <input type="checkbox" checked={trigger} onChange={(e) => setTrigger(e.target.checked)} />
+              Propose tasks
+            </label>
+            <p className="ap-note muted pl-desc">
+              Runs <span className="mono">{p.trigger.command.join(" ")}</span> every {p.trigger.every}. Its tasks are held until you release them, at most {p.trigger.per_day} a day.
+            </p>
+          </li>
+        )}
         {p.tools.map((t) => (
           <li key={t.name}>
             <label>
@@ -225,22 +335,22 @@ function Tools({ p, act }: { p: PluginView; act: Act }) {
       </ul>
       <div className="ap-row">
         <ConfirmButton
-          label={picked.size === 0 ? "Approve no tool" : `Approve ${picked.size} ${picked.size === 1 ? "tool" : "tools"}`}
-          ariaLabel={`Approve the tools of ${p.name}`}
-          title={`Let agents use ${p.name}?`}
+          label={parts.length === 0 ? "Approve nothing" : `Approve ${parts.join(", ")}`}
+          ariaLabel={`Approve ${p.name}`}
+          title={`Allow ${p.name}?`}
           danger={false}
-          disabled={picked.size === 0}
-          sentence={`Agents in the projects you allow can then use ${[...picked].join(", ")}. Whatever an agent sends it leaves Baton, and that can include the project's code. Baton stops the plugin when its tools change. This needs a passkey check.`}
+          disabled={parts.length === 0}
+          sentence={`${does.join(" ")} Baton stops the plugin when what it offers changes. This needs a passkey check.`}
           confirmLabel="Approve"
-          onConfirm={() => act(() => api.approvePlugin(p.id, p.digest, [...picked]))}
+          onConfirm={() => act(() => api.approvePlugin(p.id, p.digest, [...picked], channel, trigger))}
         />
-        <span className="muted ap-note">Descriptions are the plugin&apos;s own words.</span>
+        {p.tools.length > 0 && <span className="muted ap-note">Descriptions are the plugin&apos;s own words.</span>}
       </div>
     </div>
   );
 }
 
-function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) {
+function Card({ p, view, act, ask }: { p: PluginView; view: PluginsView; act: Act; ask: Ask }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const st = STATE[p.state];
@@ -256,6 +366,14 @@ function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) 
     }
   };
   const decided = p.state === "on" || p.state === "off";
+  const hasTools = p.command.length > 0 || p.kind === "url";
+  const perProject = p.settings.filter((s) => s.per_project);
+  const inProjects = view.projects.filter((x) => p.projects.includes(x.id));
+  const offers = [
+    p.tools.length > 0 && `${p.tools.length} ${p.tools.length === 1 ? "tool" : "tools"}, ${p.tools.filter((t) => t.allowed && !t.new).length} allowed`,
+    p.channel && `notifications ${p.channel.allowed ? "allowed" : "not allowed"}`,
+    p.trigger && `proposing tasks ${p.trigger.allowed ? "allowed" : "not allowed"}`,
+  ].filter(Boolean);
   return (
     <li className="card ap-card" data-testid="plugin" data-plugin={p.name}>
       <div className="ap-row">
@@ -274,7 +392,7 @@ function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) 
               Turn on
             </button>
           )}
-          {p.state !== "keys" && (
+          {hasTools && p.state !== "keys" && p.state !== "settings" && (
             <button
               type="button"
               className={`btn btn--sm${p.state === "check" ? " btn--primary" : ""}`}
@@ -289,7 +407,7 @@ function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) 
             label="Remove"
             ariaLabel={`Remove ${p.name}`}
             title={`Remove ${p.name}?`}
-            sentence="Agents lose its tools at once. Baton deletes its keys, your approval and its downloaded files. What it wrote in its own slot stays there until another plugin takes the slot."
+            sentence="Whatever it did stops at once. Baton deletes its keys, your approval and its downloaded files. What it wrote in its own slot stays there until another plugin takes the slot."
             confirmLabel="Remove the plugin"
             onConfirm={() => act(() => api.removePlugin(p.id))}
           />
@@ -303,6 +421,7 @@ function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) 
         <dd className="mono">
           {p.ref}
           {p.version && ` @ ${p.version}`}
+          {p.path && `, folder ${p.path}`}
         </dd>
         <dt>May reach</dt>
         <dd className="mono">{p.hosts.length ? p.hosts.join(", ") : "nothing"}</dd>
@@ -325,9 +444,22 @@ function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) 
       {p.keys.map((k) => (
         <KeyRow key={k.name} p={p} name={k.name} help={k.description} isSet={k.set} act={act} />
       ))}
-      {decided && (
+      {p.settings
+        .filter((s) => !s.per_project)
+        .map((s) => (
+          <SettingRow key={s.name} p={p} s={s} project="" where={p.name} act={act} />
+        ))}
+      {p.channel?.allowed && p.state === "on" && (
+        <div className="ap-row">
+          <span>Notifications</span>
+          {p.channel.last_at && !p.channel.error && <span className="muted ap-note">Last message {timeAgo(p.channel.last_at)}</span>}
+          {p.channel.error && <span className="error-note">Last message failed: {p.channel.error}</span>}
+          <Try label="Send a test" ariaLabel={`Send a test through ${p.name}`} go={() => ask(() => api.tryPluginChannel(p.id))} said={() => "It took the message. Check that it arrived."} />
+        </div>
+      )}
+      {decided && (hasTools || p.trigger) && (
         <fieldset className="pl-projects">
-          <legend>Projects whose agents may use it</legend>
+          <legend>{!hasTools ? "Projects it may propose tasks in" : p.trigger ? "Projects whose agents may use it, and where it may propose tasks" : "Projects whose agents may use it"}</legend>
           {view.projects.length === 0 && <p className="ap-note muted">No project on this server can use plugins.</p>}
           {view.projects.map((x) => (
             <label key={x.id}>
@@ -337,12 +469,40 @@ function Card({ p, view, act }: { p: PluginView; view: PluginsView; act: Act }) 
           ))}
         </fieldset>
       )}
-      {p.tools.length > 0 && p.state !== "keys" && (
+      {p.trigger?.allowed &&
+        decided &&
+        inProjects.map((x) => {
+          const run = p.trigger?.runs[x.id];
+          const ready = perProject.every((s) => s.values[x.id]);
+          return (
+            <div key={x.id} className="pl-watch" role="group" aria-label={`${p.name} in ${x.name}`}>
+              <div className="ap-row">
+                <strong>{x.name}</strong>
+                {!ready && <span className="ap-note muted">Starts when its settings are filled in.</span>}
+                {ready && !run && <span className="ap-note muted">Has not run yet.</span>}
+                {run?.at && !run.error && <span className="ap-note muted">Last run {timeAgo(run.at)}</span>}
+                {run?.error && <span className="error-note">Last run failed: {run.error}</span>}
+                {ready && p.state === "on" && (
+                  <Try
+                    label="Show what it would file"
+                    ariaLabel={`Show what ${p.name} would file in ${x.name}`}
+                    go={() => ask(() => api.tryPluginTrigger(p.id, x.id))}
+                    said={(t) => (t.length === 0 ? "Nothing new. It works." : `${t.length} new, nothing filed yet:\n${t.slice(0, 10).join("\n")}`)}
+                  />
+                )}
+              </div>
+              {perProject.map((s) => (
+                <SettingRow key={s.name} p={p} s={s} project={x.id} where={x.name} act={act} />
+              ))}
+            </div>
+          );
+        })}
+      {offers.length > 0 && p.state !== "keys" && p.state !== "settings" && p.state !== "check" && (
         <details open={!decided}>
           <summary>
-            {p.tools.length} {p.tools.length === 1 ? "tool" : "tools"}, {p.tools.filter((t) => t.allowed && !t.new).length} allowed
+            What it may do: {offers.join("; ")}
           </summary>
-          <Tools key={p.digest + (p.approved_at ?? "")} p={p} act={act} />
+          <Approve key={p.digest + (p.approved_at ?? "")} p={p} act={act} />
         </details>
       )}
       {error && (
@@ -359,7 +519,8 @@ export function Plugins() {
   const [latest, setLatest] = useState<PluginsView | null>(null);
   const [asking, setAsking] = useState(false);
   const view = latest ?? q.data;
-  const act: Act = async (fn) => setLatest(await withStepUp(fn, setAsking));
+  const ask: Ask = (fn) => withStepUp(fn, setAsking);
+  const act: Act = async (fn) => setLatest(await ask(fn));
   if (q.error && !view)
     return (
       <div className="view">
@@ -386,8 +547,8 @@ export function Plugins() {
         <div>
           <h1>Plugins</h1>
           <p>
-            A plugin gives agents more tools. They reach it only through Baton: they never see its keys, and it never sees your notes or repositories. What an agent sends it does leave Baton. Tasks tagged security or
-            prod and work projects never get plugins.
+            A plugin gives agents more tools, proposes tasks or carries notifications. It never sees your notes or repositories, and agents never see its keys. What an agent sends it does leave Baton. Tasks tagged
+            security or prod and work projects never get plugins.
           </p>
         </div>
       </div>
@@ -400,7 +561,7 @@ export function Plugins() {
         {view.plugins.length > 0 && (
           <ul className="ap-pick pl-list" aria-label="Plugins">
             {view.plugins.map((p) => (
-              <Card key={p.id} p={p} view={view} act={act} />
+              <Card key={p.id} p={p} view={view} act={act} ask={ask} />
             ))}
           </ul>
         )}

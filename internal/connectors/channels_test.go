@@ -78,6 +78,32 @@ func TestFanoutUsesWhatIsSetUp(t *testing.T) {
 	}
 }
 
+// A plugin's channel gets what the others get, with the same names hidden, and one source that comes later works.
+func TestPluginChannelsAreHiddenToo(t *testing.T) {
+	r, _, _, _ := newReg(t)
+	r.Plugins = &PluginChannels{}
+	names := func() ([]string, error) { return []string{"payroll"}, nil }
+	send := r.Fanout(r.Notifier(""), "", restrict.New("acme", true, nil), names, nil)
+	if err := send.Send("Run", "x"); !errors.Is(err, notify.ErrNotSet) {
+		t.Errorf("no plugin yet: %v", err)
+	}
+	var got []string
+	r.Plugins.Set(func() []notify.Named {
+		return []notify.Named{{Name: "plugin p", Sender: notify.SenderFunc(func(_, body string) error { got = append(got, body); return nil })}}
+	})
+	if !r.CanNotify("") {
+		t.Error("CanNotify does not see the plugin")
+	}
+	for _, text := range []string{"blog is ready", "Payroll sync paused", "of ACME"} {
+		if err := send.Send("Run", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 3 || got[0] != "blog is ready" || got[1] != notify.Hidden || got[2] != notify.Hidden {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestMatrixChannel(t *testing.T) {
 	r, _, _, c := newReg(t)
 	_ = c.Set("matrix-token", "tok")

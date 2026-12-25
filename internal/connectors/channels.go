@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"baton/internal/credentials"
@@ -139,7 +140,26 @@ func (r *Registry) Channels(host string) []notify.Named {
 		}
 		out = append(out, notify.Named{Name: name, Sender: c})
 	}
-	return out
+	return append(out, r.Plugins.now()...)
+}
+
+// PluginChannels are the notification channels of plugins (plugins.Manager.Channels). They are asked for at every
+// message, and what is hidden from the other channels is hidden from them. Set may come after messages have begun.
+type PluginChannels struct {
+	list atomic.Pointer[func() []notify.Named]
+}
+
+// Set names the source.
+func (c *PluginChannels) Set(list func() []notify.Named) { c.list.Store(&list) }
+
+func (c *PluginChannels) now() []notify.Named {
+	if c == nil {
+		return nil
+	}
+	if list := c.list.Load(); list != nil {
+		return (*list)()
+	}
+	return nil
 }
 
 // Fanout sends to first (Telegram; nil = only the others) and to every other channel set up. pol and

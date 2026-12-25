@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,7 +87,7 @@ func (h *Host) Serve(ctx context.Context, conn net.Conn) error {
 		return errors.New("plugin host: Baton did not start the plugin")
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	return h.run(ctx, conn, br, argv, dir, append(h.env(proxyURL), st.Env...))
+	return h.run(ctx, conn, br, st, argv, dir, append(h.env(proxyURL), st.Env...))
 }
 
 func (h *Host) env(proxyURL string) []string {
@@ -99,7 +100,7 @@ func (h *Host) env(proxyURL string) []string {
 }
 
 // run starts the program and carries its streams until it ends or Baton hangs up.
-func (h *Host) run(ctx context.Context, conn net.Conn, in io.Reader, argv []string, dir string, env []string) error {
+func (h *Host) run(ctx context.Context, conn net.Conn, in io.Reader, st Start, argv []string, dir string, env []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -110,12 +111,18 @@ func (h *Host) run(ctx context.Context, conn net.Conn, in io.Reader, argv []stri
 	tail := &tailWriter{max: stderrTail}
 	cmd.Stderr = tail
 	cmd.Stdout = frameWriter{conn}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
+	stdin := io.Discard // a one-shot has its input already: the connection only tells when Baton hangs up
+	if st.Once {
+		cmd.Stdin = bytes.NewReader(st.Input)
+	} else {
+		p, err := cmd.StdinPipe()
+		if err != nil {
+			return err
+		}
+		stdin = p
 	}
 	if err := cmd.Start(); err != nil {
-		_ = writeFrame(conn, frameExit, []byte("could not start: "+err.Error()))
+		_ = writeFrame(conn, frameExit, append([]byte{noExitCode}, "could not start: "+err.Error()...))
 		return err
 	}
 	safego.Go("plugin stdin", func() {
@@ -123,11 +130,15 @@ func (h *Host) run(ctx context.Context, conn net.Conn, in io.Reader, argv []stri
 		cancel() // Baton hung up: the plugin ends, whatever it is doing
 	})
 	safego.Go("plugin folder size", func() { h.watchSize(ctx, tail, cancel) })
-	err = cmd.Wait()
+	err := cmd.Wait()
 	// whatever it left in its group goes too; the unit ends the rest (KillMode=control-group)
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_ = writeFrame(conn, frameExit, tail.bytes())
+	code := byte(noExitCode)
+	if c := cmd.ProcessState.ExitCode(); c >= 0 && c < noExitCode {
+		code = byte(c)
+	}
+	_ = writeFrame(conn, frameExit, append([]byte{code}, tail.bytes()...))
 	return err
 }
 

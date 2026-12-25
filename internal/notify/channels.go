@@ -155,6 +155,11 @@ const maxWaiting = 100
 
 var waiting atomic.Int32
 
+// Slow channels have places of their own, so that one that hangs never takes a retry from the others.
+const maxSlow = 20
+
+var slowWaiting atomic.Int32
+
 // Named is a sender with the name the log uses.
 type Named struct {
 	Name string
@@ -227,11 +232,33 @@ func (f Fanout) Send(title, body string) error {
 		}
 	}
 	errs := make([]error, len(all))
-	var wg sync.WaitGroup
-	for i, d := range all {
-		wg.Go(func() { errs[i] = d.try() })
+	attempt := func(slow bool) (sent bool) {
+		var wg sync.WaitGroup
+		for i, d := range all {
+			if d.slow() == slow {
+				wg.Go(func() { errs[i] = d.try() })
+			}
+		}
+		wg.Wait()
+		for i, d := range all {
+			sent = sent || d.slow() == slow && errs[i] == nil
+		}
+		return sent
 	}
-	wg.Wait()
+	// The caller may hold a lock: once a quick channel has the message (or the caller will not repeat it anyway),
+	// nobody waits for a slow one.
+	handed := false
+	if (attempt(false) || f.RetryAll) && f.Background {
+		for i, d := range all {
+			if d.slow() {
+				errs[i] = ErrNotSet // not counted here: later reports it itself
+				handed = true
+				f.later(d)
+			}
+		}
+	} else {
+		attempt(true)
+	}
 	var failed []delivery
 	sent := false
 	for i, err := range errs {
@@ -248,10 +275,37 @@ func (f Fanout) Send(title, body string) error {
 	if sent || f.RetryAll {
 		f.retry(failed)
 	}
-	if !sent {
+	if !sent && !handed {
 		return errors.Join(errs...)
 	}
 	return nil
+}
+
+// slow reports a channel that says of itself that it may take long (a plugin starts a program for every message).
+func (d delivery) slow() bool {
+	s, ok := d.Sender.(interface{ Slow() bool })
+	return ok && s.Slow()
+}
+
+// later delivers after Send has returned, with the same retries.
+func (f Fanout) later(d delivery) {
+	if slowWaiting.Add(1) > maxSlow {
+		slowWaiting.Add(-1)
+		f.warn("notify: too many messages wait for slow channels, one dropped", d.Name, nil)
+		return
+	}
+	at := time.Now()
+	safego.Go("notification, slow channel", func() {
+		defer slowWaiting.Add(-1)
+		err := d.try()
+		if err == nil || errors.Is(err, ErrNotSet) {
+			return
+		}
+		f.warn("notify: a channel did not deliver", d.Name, err)
+		if !errors.Is(err, errRefused) {
+			f.again(d, at)
+		}
+	})
 }
 
 // retry repeats the failed deliveries, each on its own.

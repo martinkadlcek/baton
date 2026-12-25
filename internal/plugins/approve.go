@@ -52,7 +52,11 @@ func Digest(src Source, m Manifest, tools []Tool) string {
 	slices.Sort(secrets)
 	ts := slices.Clone(tools)
 	slices.SortFunc(ts, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
-	b, _ := json.Marshal([]any{"baton-plugin-1", src, m.Name, m.MCP, hosts, secrets, ts})
+	all := []any{"baton-plugin-1", src, m.Name, m.MCP, hosts, secrets, ts}
+	if len(m.Channels)+len(m.Triggers)+len(m.Settings) > 0 { // only then: approvals from before these parts stay valid
+		all = append(all, m.Channels, m.Triggers, m.Settings)
+	}
+	b, _ := json.Marshal(all)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

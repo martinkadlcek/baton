@@ -25,19 +25,30 @@ const view: PluginsView = {
   plugins: [
     {
       id: 1, name: "library-docs", description: "Up-to-date documentation of libraries.", kind: "url", ref: "https://docs.example.com/mcp", version: "", command: [],
-      hosts: ["docs.example.com"], keys: [{ name: "DOCS_TOKEN", set: true }], digest: "d1", state: "on", projects: ["p-baton"], approved_by: "owner@example.com", approved_at: new Date(Date.now() - 86_400_000).toISOString(),
+      hosts: ["docs.example.com"], keys: [{ name: "DOCS_TOKEN", set: true }], settings: [], digest: "d1", state: "on", projects: ["p-baton"], approved_by: "owner@example.com", approved_at: new Date(Date.now() - 86_400_000).toISOString(),
       tools: [
         { name: "search", agent_name: "p_library-docs_search", description: "Finds a library by name.", schema: object, read_only: true, allowed: true, new: false },
         { name: "suggest_edit", agent_name: "p_library-docs_suggest_edit", description: "Sends the authors a correction.", schema: object, read_only: false, allowed: false, new: false },
       ],
     },
     {
-      id: 2, name: "tickets", description: "", kind: "npm", ref: "@example/tickets-mcp", version: "2.1.0", command: ["@example/tickets-mcp"], hosts: ["tickets.example.com"], keys: [], digest: "d2", state: "changed",
+      id: 2, name: "tickets", description: "", kind: "npm", ref: "@example/tickets-mcp", version: "2.1.0", command: ["@example/tickets-mcp"], hosts: ["tickets.example.com"], keys: [], settings: [], digest: "d2", state: "changed",
       projects: [], approved_by: "owner@example.com", approved_at: new Date(Date.now() - 5 * 86_400_000).toISOString(),
       tools: [
         { name: "list", agent_name: "p_tickets_list", description: "Lists tickets.", schema: object, read_only: true, allowed: true, new: false },
         { name: "delete_all", agent_name: "p_tickets_delete_all", description: "Deletes every ticket.", schema: object, read_only: false, allowed: false, new: true },
       ],
+    },
+    {
+      id: 3, name: "github-issues", description: "Proposes a held task for every new open issue of a GitHub repository", kind: "git", ref: "https://github.com/example/plugins.git", version: "0123456789abcdef0123456789abcdef01234567",
+      path: "github-issues", command: [], hosts: ["api.github.com"], keys: [{ name: "GITHUB_TOKEN", set: true }], tools: [], projects: [], digest: "d3", state: "approve",
+      settings: [{ name: "REPO", description: "The repository to watch, as owner/name", per_project: true, values: {} }],
+      trigger: { command: ["python3", "new-issues"], every: "15m", allowed: false, per_day: 10, runs: {} },
+    },
+    {
+      id: 4, name: "pushover", description: "Sends Baton's notifications to your phone", kind: "git", ref: "https://github.com/example/plugins.git", version: "0123456789abcdef0123456789abcdef01234567", path: "pushover",
+      command: [], hosts: ["api.pushover.net"], keys: [{ name: "PUSHOVER_TOKEN", set: true }], settings: [], tools: [], projects: [], digest: "d4", state: "on", approved_by: "owner@example.com",
+      approved_at: new Date(Date.now() - 86_400_000).toISOString(), channel: { command: ["python3", "send"], allowed: true, last_at: new Date(Date.now() - 3_600_000).toISOString() },
     },
   ],
 };
@@ -48,7 +59,7 @@ const give = () => {
   if (!fresh) throw new PluginMockError(403, "step-up: confirm with your passkey again (a passkey check within the last 5 minutes is needed)");
 };
 
-export function pluginsRoute(method: string, p: string[], b: Record<string, unknown>): PluginsView {
+export function pluginsRoute(method: string, p: string[], b: Record<string, unknown>): PluginsView | { titles: string[] } {
   if (!server) throw new PluginMockError(404, "not found");
   const [, , id, what, key] = p;
   if (method === "GET") return view;
@@ -60,7 +71,7 @@ export function pluginsRoute(method: string, p: string[], b: Record<string, unkn
     const keys = (x.keys ?? []).map((k) => ({ name: k, set: false }));
     view.plugins.push({
       id: Math.max(0, ...view.plugins.map((v) => v.id)) + 1, name, description: "", kind: x.kind, ref: x.ref, version: x.version ?? "", command: x.kind === "url" ? [] : [x.ref, ...(x.args ?? [])],
-      hosts: x.kind === "url" ? [new URL(x.ref).hostname] : (x.hosts ?? []), keys, digest: "", state: keys.length ? "keys" : "check", projects: [], tools: [],
+      path: x.path, settings: [], hosts: x.kind === "url" ? [new URL(x.ref).hostname] : (x.hosts ?? []), keys, digest: "", state: keys.length ? "keys" : "check", projects: [], tools: [],
     });
     return view;
   }
@@ -85,6 +96,12 @@ export function pluginsRoute(method: string, p: string[], b: Record<string, unkn
     v.keys = v.keys.map((k) => (k.name === key ? { ...k, set: true } : k));
     if (v.state === "keys" && v.keys.every((k) => k.set)) v.state = "check";
   }
+  if (what === "settings") {
+    const x = v.settings.find((y) => y.name === key);
+    if (!x) throw new PluginMockError(400, "the plugin has no such setting");
+    x.values = { ...x.values, [String(b.project ?? "")]: String(b.value) };
+  }
+  if (what === "try") return { titles: b.part === "trigger" ? ["GitHub #12: Login fails on Safari", "GitHub #13: Typo in the footer"] : [] };
   if (what === "check" && v.state === "check") {
     v.digest = "d" + String(v.id);
     v.state = "approve";
@@ -97,6 +114,8 @@ export function pluginsRoute(method: string, p: string[], b: Record<string, unkn
     if (b.digest !== v.digest) throw new PluginMockError(409, "the plugin changed since this page was loaded; look at it again");
     const tools = b.tools as string[];
     v.tools = v.tools.map((t) => ({ ...t, allowed: tools.includes(t.name), new: false }));
+    if (v.channel) v.channel.allowed = b.channel === true;
+    if (v.trigger) v.trigger.allowed = b.trigger === true;
     v.state = "on";
     v.approved_at = new Date().toISOString();
     v.approved_by = "owner@example.com";

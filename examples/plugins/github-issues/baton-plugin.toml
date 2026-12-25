@@ -1,0 +1,19 @@
+name = "github-issues"
+version = "1.0.0"
+description = "Proposes a held task for every new open issue of a GitHub repository"
+
+[[secret]]
+name = "GITHUB_TOKEN"
+help = "A fine-grained token that may only read issues of the repositories you watch"
+
+[[setting]]
+name = "REPO"
+help = "The repository to watch, as owner/name"
+per_project = true
+
+[network]
+hosts = ["api.github.com"]
+
+[[trigger]]
+command = ["python3", "new-issues"]
+every = "15m"

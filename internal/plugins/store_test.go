@@ -26,7 +26,7 @@ func testManifest(name string) Manifest {
 	return Manifest{Name: name, Version: "1", MCP: []MCPServer{{Command: []string{"./s"}}}}
 }
 
-var src = Source{KindGit, "https://git.example.com/a", strings.Repeat("a", 40)}
+var src = Source{Kind: KindGit, Ref: "https://git.example.com/a", Version: strings.Repeat("a", 40)}
 
 func TestApproval(t *testing.T) {
 	s := testStore(t)
@@ -50,13 +50,13 @@ func TestApproval(t *testing.T) {
 	if err := s.SetOn(p.ID, true, "owner"); err == nil {
 		t.Error("turned on without an approval")
 	}
-	if err := s.Approve(p.ID, "old", []string{"read"}, "owner"); !errors.Is(err, ErrChanged) {
+	if err := s.Approve(p.ID, "old", []string{"read"}, Parts{}, "owner"); !errors.Is(err, ErrChanged) {
 		t.Errorf("old digest: %v", err)
 	}
-	if err := s.Approve(p.ID, p.Digest, []string{"delete"}, "owner"); !errors.Is(err, ErrChanged) {
+	if err := s.Approve(p.ID, p.Digest, []string{"delete"}, Parts{}, "owner"); !errors.Is(err, ErrChanged) {
 		t.Errorf("unknown tool: %v", err)
 	}
-	if err := s.Approve(p.ID, p.Digest, []string{"read"}, "owner"); err != nil {
+	if err := s.Approve(p.ID, p.Digest, []string{"read"}, Parts{}, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = s.Get(p.ID)
@@ -107,6 +107,30 @@ func TestDigestCoversWhatIsApproved(t *testing.T) {
 	m.Network.Hosts = []string{"b.example.com", "a.example.com"}
 	if Digest(src, m, tools) != base {
 		t.Error("the order of hosts matters")
+	}
+}
+
+// A plugin approved before triggers and channels existed must stay approved.
+func TestDigestOfStageOneStays(t *testing.T) {
+	m := testManifest("one")
+	m.Network.Hosts, m.Secrets = []string{"a.example.com"}, []Secret{{Name: "KEY"}}
+	tools := []Tool{{Name: "x", Description: "d", Schema: "{}"}}
+	const old = "5008ace4e6f6efbf8c1986e289aca2478cbd4e563ebb91122361d5af9200860b"
+	base := Digest(src, m, tools)
+	if base != old {
+		t.Fatalf("digest %s, stage 1 made %s", base, old)
+	}
+	for name, f := range map[string]func(*Source, *Manifest){
+		"folder":  func(s *Source, _ *Manifest) { s.Path = "x" },
+		"channel": func(_ *Source, m *Manifest) { m.Channels = []Channel{{Command: []string{"./c"}}} },
+		"trigger": func(_ *Source, m *Manifest) { m.Triggers = []Trigger{{Command: []string{"./c"}, Every: "5m"}} },
+		"setting": func(_ *Source, m *Manifest) { m.Settings = []Setting{{Name: "REPO"}} },
+	} {
+		s2, m2 := src, m
+		f(&s2, &m2)
+		if Digest(s2, m2, tools) == base {
+			t.Errorf("a new %s has the same digest", name)
+		}
 	}
 }
 

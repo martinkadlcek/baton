@@ -60,8 +60,9 @@ func (s *Server) macPlacementGuard(w http.ResponseWriter, r *http.Request, p sat
 	return who, true
 }
 
-// alertTimeout bounds how long a Telegram alert may take before it is given up on (logged).
-const alertTimeout = 15 * time.Second
+// alertTimeout bounds how long an alert may take before it is given up on (logged): a try at the quick channels
+// and, when none has it, one at the plugins.
+const alertTimeout = 25 * time.Second
 
 // alertAsync tells the owner out of band without holding the request: the alert
 // is sent in the background, an error or a timeout is logged.

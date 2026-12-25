@@ -51,7 +51,7 @@ func TestFetchGit(t *testing.T) {
 	// attributes that would change an archive or a checkout change nothing: blobs are read as they are
 	files := map[string]string{ManifestFile: good, "server": "#!/bin/sh\necho $Format:%H$\n", "lib/a.txt": "a", ".gitattributes": "server export-subst\nlib export-ignore\n"}
 	addr, sha := gitRepo(t, files, func(d string) { _ = os.Chmod(filepath.Join(d, "server"), 0o755) })
-	p, err := fetchGit(t.Context(), t.TempDir(), Source{KindGit, addr, sha}, "")
+	p, err := fetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,22 +72,47 @@ func TestFetchGit(t *testing.T) {
 		t.Errorf("manifest %+v", p.Manifest)
 	}
 
+	// a folder of a repository: only its files, with their paths below it
+	addr, sha = gitRepo(t, map[string]string{"README.md": "x", "p/one/" + ManifestFile: good, "p/one/bin/run": "r"}, nil)
+	p, err = fetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha, Path: "p/one"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	if err := untar(bytes.NewReader(p.Files), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin", "run")); err != nil || p.Manifest.Name != "weather" {
+		t.Errorf("folder: %v %+v", err, p.Manifest)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "README.md")); err == nil {
+		t.Error("a file outside the folder came along")
+	}
+	if _, err := fetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha, Path: "p/two"}, ""); err == nil || !strings.Contains(err.Error(), "no folder") {
+		t.Errorf("missing folder: %v", err)
+	}
+	for _, bad := range []string{"../x", "/etc", "-x", "a/../b", "a\nb"} {
+		if err := (Source{Kind: KindGit, Ref: "https://git.example.com/a", Version: sha, Path: bad}).Validate(); err == nil {
+			t.Errorf("folder %q accepted", bad)
+		}
+	}
+
 	addr, sha = gitRepo(t, map[string]string{ManifestFile: good}, func(d string) { _ = os.Symlink("/etc/passwd", filepath.Join(d, "x")) })
-	if _, err := fetchGit(t.Context(), t.TempDir(), Source{KindGit, addr, sha}, ""); err == nil || !strings.Contains(err.Error(), "link") {
+	if _, err := fetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha}, ""); err == nil || !strings.Contains(err.Error(), "link") {
 		t.Errorf("symlink: %v", err)
 	}
 	addr, sha = gitRepo(t, map[string]string{"a": "b"}, nil)
-	if _, err := fetchGit(t.Context(), t.TempDir(), Source{KindGit, addr, sha}, ""); err == nil || !strings.Contains(err.Error(), ManifestFile) {
+	if _, err := fetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha}, ""); err == nil || !strings.Contains(err.Error(), ManifestFile) {
 		t.Errorf("no manifest: %v", err)
 	}
 }
 
 func TestFetchGitOnlyHTTPS(t *testing.T) {
 	addr, sha := gitRepo(t, map[string]string{ManifestFile: good}, nil)
-	if _, err := FetchGit(t.Context(), t.TempDir(), Source{KindGit, addr, sha}); err == nil {
+	if _, err := FetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha}); err == nil {
 		t.Error("a file address was accepted")
 	}
-	if _, err := fetchGit(t.Context(), t.TempDir(), Source{KindGit, addr, sha}, ""); err == nil {
+	if _, err := fetchGit(t.Context(), t.TempDir(), Source{Kind: KindGit, Ref: addr, Version: sha}, ""); err == nil {
 		t.Error("git used a protocol other than https")
 	}
 }
@@ -119,7 +144,7 @@ func TestFetchStopsWhenTheDiskFills(t *testing.T) {
 	t.Setenv("PIDFILE", pidFile)
 	dir := t.TempDir()
 	began := time.Now()
-	_, err := fetchGit(t.Context(), dir, Source{KindGit, "file:///nowhere", strings.Repeat("a", 40)}, "")
+	_, err := fetchGit(t.Context(), dir, Source{Kind: KindGit, Ref: "file:///nowhere", Version: strings.Repeat("a", 40)}, "")
 	if err == nil || !strings.Contains(err.Error(), "larger than") || time.Since(began) > 15*time.Second {
 		t.Errorf("%v after %s", err, time.Since(began))
 	}

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"baton/internal/backlog"
 	"baton/internal/plugins"
 	"baton/internal/projects"
 )
@@ -21,7 +22,9 @@ func (s *Server) registerPlugins(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/plugins", s.pluginInstall)
 	mux.HandleFunc("DELETE /api/plugins/{id}", s.pluginRemove)
 	mux.HandleFunc("PUT /api/plugins/{id}/keys/{key}", s.pluginKey)
+	mux.HandleFunc("PUT /api/plugins/{id}/settings/{name}", s.pluginSetting)
 	mux.HandleFunc("POST /api/plugins/{id}/check", s.pluginCheck)
+	mux.HandleFunc("POST /api/plugins/{id}/try", s.pluginTry)
 	mux.HandleFunc("POST /api/plugins/{id}/approve", s.pluginApprove)
 	mux.HandleFunc("POST /api/plugins/{id}/on", s.pluginOn)
 	mux.HandleFunc("POST /api/plugins/{id}/projects", s.pluginProject)
@@ -43,20 +46,53 @@ type pluginKeyJSON struct {
 	Set         bool   `json:"set"`
 }
 
+// pluginSettingJSON is a plain setting; Values are by project ("" = the whole plugin).
+type pluginSettingJSON struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	PerProject  bool              `json:"per_project"`
+	Values      map[string]string `json:"values"`
+}
+
+type pluginChannelJSON struct {
+	Command []string `json:"command"`
+	Allowed bool     `json:"allowed"`
+	LastAt  *string  `json:"last_at,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
+type pluginTriggerJSON struct {
+	Command []string `json:"command"`
+	Every   string   `json:"every"`
+	Allowed bool     `json:"allowed"`
+	PerDay  int      `json:"per_day"`
+	// Runs are the last runs by project.
+	Runs map[string]pluginRunJSON `json:"runs"`
+}
+
+type pluginRunJSON struct {
+	At    *string `json:"at"`
+	Error string  `json:"error,omitempty"`
+}
+
 type pluginJSON struct {
-	ID          int64            `json:"id"`
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Kind        string           `json:"kind"`
-	Ref         string           `json:"ref"`
-	Version     string           `json:"version"`
-	Command     []string         `json:"command"`
-	Hosts       []string         `json:"hosts"`
-	Keys        []pluginKeyJSON  `json:"keys"`
-	Tools       []pluginToolJSON `json:"tools"`
-	Projects    []string         `json:"projects"`
-	Digest      string           `json:"digest"`
-	// State: keys (one is missing), check (never started), approve (nothing approved yet), changed (it offers
+	ID          int64               `json:"id"`
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	Kind        string              `json:"kind"`
+	Ref         string              `json:"ref"`
+	Version     string              `json:"version"`
+	Path        string              `json:"path,omitempty"`
+	Command     []string            `json:"command"` // of its tools
+	Hosts       []string            `json:"hosts"`
+	Keys        []pluginKeyJSON     `json:"keys"`
+	Tools       []pluginToolJSON    `json:"tools"`
+	Projects    []string            `json:"projects"`
+	Settings    []pluginSettingJSON `json:"settings"`
+	Channel     *pluginChannelJSON  `json:"channel,omitempty"`
+	Trigger     *pluginTriggerJSON  `json:"trigger,omitempty"`
+	Digest      string              `json:"digest"`
+	// State: keys (one is missing), settings (one is missing), check (never started), approve (nothing approved yet), changed (it offers
 	// something else than approved), broken (Baton could not take its tools), off, on.
 	State      string  `json:"state"`
 	Problem    string  `json:"problem,omitempty"`
@@ -66,8 +102,31 @@ type pluginJSON struct {
 
 func (s *Server) pluginView(p plugins.Plugin) pluginJSON {
 	j := pluginJSON{ID: p.ID, Name: p.Manifest.Name, Description: p.Manifest.Description, Kind: p.Source.Kind, Ref: p.Source.Ref, Version: p.Source.Version,
-		Command: append([]string{}, p.Manifest.MCP[0].Command...), Hosts: append([]string{}, p.Manifest.Network.Hosts...), Keys: []pluginKeyJSON{}, Tools: []pluginToolJSON{},
+		Command: []string{}, Path: p.Source.Path, Hosts: append([]string{}, p.Manifest.Network.Hosts...), Keys: []pluginKeyJSON{}, Tools: []pluginToolJSON{},
 		Projects: append([]string{}, p.Projects...), Digest: p.Digest, Problem: p.Problem, ApprovedBy: p.ApprovedBy, ApprovedAt: rfc(p.ApprovedAt)}
+	if p.HasMCP() {
+		j.Command = append(j.Command, p.Manifest.MCP[0].Command...)
+	}
+	j.Settings = []pluginSettingJSON{}
+	for _, x := range p.Manifest.Settings {
+		v := map[string]string{}
+		for project, vals := range p.Settings {
+			if vals[x.Name] != "" {
+				v[project] = vals[x.Name]
+			}
+		}
+		j.Settings = append(j.Settings, pluginSettingJSON{Name: x.Name, Description: x.Help, PerProject: x.PerProject, Values: v})
+	}
+	current := p.ApprovedDigest != "" && p.ApprovedDigest == p.Digest
+	for _, c := range p.Manifest.Channels {
+		j.Channel = &pluginChannelJSON{Command: c.Command, Allowed: current && p.ChannelOK, LastAt: rfc(p.ChannelAt), Error: p.ChannelError}
+	}
+	for _, t := range p.Manifest.Triggers {
+		j.Trigger = &pluginTriggerJSON{Command: t.Command, Every: t.Every, Allowed: current && p.TriggerOK, PerDay: plugins.MaxFiledADay, Runs: map[string]pluginRunJSON{}}
+		for project, r := range p.Runs {
+			j.Trigger.Runs[project] = pluginRunJSON{At: rfc(r.At), Error: r.Error}
+		}
+	}
 	missing := s.Plugins.MissingKeys(p)
 	for _, k := range p.Manifest.Secrets {
 		j.Keys = append(j.Keys, pluginKeyJSON{Name: k.Name, Description: k.Help, Set: !slices.Contains(missing, k.Name)})
@@ -80,7 +139,9 @@ func (s *Server) pluginView(p plugins.Plugin) pluginJSON {
 		j.State = "broken"
 	case len(missing) > 0:
 		j.State = "keys"
-	case len(p.Tools) == 0:
+	case len(p.MissingSettings("")) > 0:
+		j.State = "settings"
+	case p.HasMCP() && len(p.Tools) == 0:
 		j.State = "check"
 	case p.ApprovedDigest == "":
 		j.State = "approve"
@@ -98,6 +159,12 @@ func (s *Server) pluginView(p plugins.Plugin) pluginJSON {
 // neither a work project nor named by a restricted term.
 func (s *Server) pluginMay(p projects.Project) bool {
 	return s.autopilotMay(p) && !s.Cfg.Policy().Hidden(p.Profile, p.Name)
+}
+
+// PluginMay is pluginMay by id; a project Baton does not know may not.
+func (s *Server) PluginMay(id string) bool {
+	p, err := projects.Get(s.DB, id)
+	return err == nil && p.ID == id && s.pluginMay(p)
 }
 
 func (s *Server) pluginsGet(w http.ResponseWriter, r *http.Request) {
@@ -172,12 +239,13 @@ func (s *Server) pluginInstall(w http.ResponseWriter, r *http.Request) {
 		Keys        []string          `json:"keys"`
 		Headers     map[string]string `json:"headers"`
 		Args        []string          `json:"args"`
+		Path        string            `json:"path"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	src := plugins.Source{Kind: req.Kind, Ref: strings.TrimSpace(req.Ref), Version: strings.TrimSpace(req.Version)}
+	src := plugins.Source{Kind: req.Kind, Ref: strings.TrimSpace(req.Ref), Version: strings.TrimSpace(req.Version), Path: strings.Trim(strings.TrimSpace(req.Path), "/")}
 	if src.Kind != plugins.KindURL && s.Plugins.Gates == nil {
 		writeErr(w, http.StatusConflict, errors.New("plugins that are programs need the plugin slots of the server: run the installer once (deploy/README.md, Plugins)"))
 		return
@@ -268,6 +336,85 @@ func (s *Server) pluginCheck(w http.ResponseWriter, r *http.Request) {
 	s.writePlugins(w)
 }
 
+// pluginSetting stores a plain setting. Like a key it decides where the plugin reads or sends, so it needs the
+// passkey check.
+func (s *Server) pluginSetting(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.allowFresh(w, r, plugins.EventKind, "changing a plugin's setting")
+	if !ok {
+		return
+	}
+	p, ok := s.plugin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Project string `json:"project"`
+		Value   string `json:"value"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`body must be {"project": "...", "value": "..."}`))
+		return
+	}
+	if req.Project != "" && !s.PluginMay(req.Project) {
+		writeErr(w, http.StatusBadRequest, errNoPluginProject)
+		return
+	}
+	if err := s.Plugins.Store.SetSetting(p.ID, req.Project, r.PathValue("name"), req.Value, who); err != nil {
+		writePluginErr(w, err)
+		return
+	}
+	s.Plugins.End(p.ID) // the next start has the new value
+	s.alertAsync("Baton: plugin setting changed", fmt.Sprintf("Baton: the setting %s of the plugin %s was changed by %s.", r.PathValue("name"), p.Manifest.Name, who))
+	s.writePlugins(w)
+}
+
+// pluginTry sends a test message through the plugin's channel, or shows what its trigger would file for a
+// project. It files nothing.
+func (s *Server) pluginTry(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.allowFresh(w, r, plugins.EventKind, "starting a plugin"); !ok {
+		return
+	}
+	p, ok := s.plugin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Part    string `json:"part"`
+		Project string `json:"project"`
+	}
+	if err := readJSON(r, &req); err != nil || req.Part != "channel" && req.Part != "trigger" {
+		writeErr(w, http.StatusBadRequest, errors.New(`body must be {"part": "channel"} or {"part": "trigger", "project": "..."}`))
+		return
+	}
+	if req.Part == "channel" {
+		if err := s.Plugins.TryChannel(r.Context(), p.ID); err != nil {
+			writePluginErr(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"titles": []string{}})
+		return
+	}
+	ts, err := s.Plugins.TryTrigger(r.Context(), p.ID, req.Project)
+	if err != nil {
+		writePluginErr(w, err)
+		return
+	}
+	titles := []string{}
+	for _, t := range ts {
+		titles = append(titles, backlog.CleanTitle(t.Title, 100))
+	}
+	writeJSON(w, map[string]any{"titles": titles})
+}
+
+var errNoPluginProject = errors.New("not a project that may use plugins") // the same answer for a hidden and an unknown one
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
 func (s *Server) pluginApprove(w http.ResponseWriter, r *http.Request) {
 	who, ok := s.allowFresh(w, r, plugins.EventKind, "approving a plugin")
 	if !ok {
@@ -278,18 +425,21 @@ func (s *Server) pluginApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Digest string   `json:"digest"`
-		Tools  []string `json:"tools"`
+		Digest  string   `json:"digest"`
+		Tools   []string `json:"tools"`
+		Channel bool     `json:"channel"`
+		Trigger bool     `json:"trigger"`
 	}
 	if err := readJSON(r, &req); err != nil || req.Digest == "" {
 		writeErr(w, http.StatusBadRequest, errors.New(`body must be {"digest": "...", "tools": ["..."]}`))
 		return
 	}
-	if err := s.Plugins.Store.Approve(p.ID, req.Digest, req.Tools, who); err != nil {
+	if err := s.Plugins.Store.Approve(p.ID, req.Digest, req.Tools, plugins.Parts{Channel: req.Channel, Trigger: req.Trigger}, who); err != nil {
 		writePluginErr(w, err)
 		return
 	}
-	s.alertAsync("Baton: plugin approved", fmt.Sprintf("Baton: %d tool(s) of the plugin %s were approved by %s.", len(req.Tools), p.Manifest.Name, who))
+	s.Plugins.Recheck(p.ID) // a part that lost its tick ends now
+	s.alertAsync("Baton: plugin approved", fmt.Sprintf("Baton: the plugin %s was approved by %s: %d tool(s), notifications %s, proposing tasks %s.", p.Manifest.Name, who, len(req.Tools), yesNo(req.Channel), yesNo(req.Trigger)))
 	s.writePlugins(w)
 }
 
@@ -340,14 +490,14 @@ func (s *Server) pluginProject(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if *req.Allowed {
-		var pr projects.Project
-		if pr, err = projects.Get(s.DB, req.Project); err != nil || pr.ID != req.Project || !s.pluginMay(pr) {
-			writeErr(w, http.StatusBadRequest, errors.New("not a project that may use plugins")) // the same answer for a hidden and an unknown one
+		if !s.PluginMay(req.Project) {
+			writeErr(w, http.StatusBadRequest, errNoPluginProject)
 			return
 		}
-		err = s.Plugins.Store.AllowProject(p.ID, pr.ID, who)
+		err = s.Plugins.Store.AllowProject(p.ID, req.Project, who)
 	} else {
 		err = s.Plugins.Store.DisallowProject(p.ID, req.Project, who)
+		s.Plugins.Recheck(p.ID)
 	}
 	if err != nil {
 		writePluginErr(w, err)

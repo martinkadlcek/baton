@@ -31,7 +31,8 @@ func TestParseManifest(t *testing.T) {
 	bad := map[string]string{
 		"unknown key":               good + "\nprivileged = true\n",
 		"unknown top key":           "root = true\n" + good,
-		"a part of a later version": good + "\n[[trigger]]\ncommand = [\"./x\"]\n",
+		"a part of a later version": good + "\n[[skill]]\ncommand = [\"./x\"]\n",
+		"a trigger without every":   good + "\n[[trigger]]\ncommand = [\"./x\"]\n",
 		"name with capitals":        r(`"weather"`, `"Weather"`).Replace(good),
 		"name that is a path":       r(`"weather"`, `"../x"`).Replace(good),
 		"no version":                r(`version = "1.2.0"`, "").Replace(good),
@@ -86,18 +87,18 @@ func TestWrap(t *testing.T) {
 
 func TestSourceVersionsAreExact(t *testing.T) {
 	for _, s := range []Source{
-		{KindNPM, "server", "latest"}, {KindNPM, "server", "^1.0.0"}, {KindNPM, "server", ""}, {KindNPM, "server", "1.x"},
-		{KindNPM, "../server", "1.0.0"}, {KindNPM, "git+https://x", "1.0.0"}, {KindNPM, "--prefix", "1.0.0"},
-		{KindPyPI, "server", ">=1"}, {KindPyPI, "server", "1.*"}, {KindPyPI, "server[extra]", "1.0"}, {KindPyPI, "-r", "1.0"},
-		{KindGit, "https://git.example.com/a/b", "main"}, {KindGit, "https://git.example.com/a/b", "abc1234"},
-		{KindGit, "ssh://git@git.example.com/a", strings.Repeat("a", 40)}, {KindGit, "https://git.example.com/a?x=1", strings.Repeat("a", 40)},
-		{KindGit, "ext::sh -c id", strings.Repeat("a", 40)}, {"folder", "/srv", ""},
+		{Kind: KindNPM, Ref: "server", Version: "latest"}, {Kind: KindNPM, Ref: "server", Version: "^1.0.0"}, {Kind: KindNPM, Ref: "server", Version: ""}, {Kind: KindNPM, Ref: "server", Version: "1.x"},
+		{Kind: KindNPM, Ref: "../server", Version: "1.0.0"}, {Kind: KindNPM, Ref: "git+https://x", Version: "1.0.0"}, {Kind: KindNPM, Ref: "--prefix", Version: "1.0.0"},
+		{Kind: KindPyPI, Ref: "server", Version: ">=1"}, {Kind: KindPyPI, Ref: "server", Version: "1.*"}, {Kind: KindPyPI, Ref: "server[extra]", Version: "1.0"}, {Kind: KindPyPI, Ref: "-r", Version: "1.0"},
+		{Kind: KindGit, Ref: "https://git.example.com/a/b", Version: "main"}, {Kind: KindGit, Ref: "https://git.example.com/a/b", Version: "abc1234"},
+		{Kind: KindGit, Ref: "ssh://git@git.example.com/a", Version: strings.Repeat("a", 40)}, {Kind: KindGit, Ref: "https://git.example.com/a?x=1", Version: strings.Repeat("a", 40)},
+		{Kind: KindGit, Ref: "ext::sh -c id", Version: strings.Repeat("a", 40)}, {Kind: "folder", Ref: "/srv", Version: ""},
 	} {
 		if err := s.Validate(); err == nil {
 			t.Errorf("%+v accepted", s)
 		}
 	}
-	for _, s := range []Source{{KindNPM, "@a/b", "1.2.3-rc.1"}, {KindPyPI, "mcp-server-time", "2025.9.1"}, {KindGit, "https://git.example.com/a/b.git", strings.Repeat("a", 40)}} {
+	for _, s := range []Source{{Kind: KindNPM, Ref: "@a/b", Version: "1.2.3-rc.1"}, {Kind: KindPyPI, Ref: "mcp-server-time", Version: "2025.9.1"}, {Kind: KindGit, Ref: "https://git.example.com/a/b.git", Version: strings.Repeat("a", 40)}} {
 		if err := s.Validate(); err != nil {
 			t.Errorf("%+v: %v", s, err)
 		}

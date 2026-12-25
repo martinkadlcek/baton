@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,12 +59,24 @@ type Manager struct {
 	Log   *slog.Logger
 	// HTTP builds the transport of an address (nil = egress rules for its hosts; tests).
 	HTTP func(hosts []string) http.RoundTripper
+	// May reports whether a project may have plugins at all (never a work project); nil = none.
+	May func(projectID string) bool
+	// File puts a trigger's task into a project's backlog, held, and returns its id.
+	File func(plugin, projectID string, t Task) (string, error)
+	// Host is the only link target a message may carry (notify.Telegram.Host).
+	Host string
+	// OnceTime replaces the limits of triggers and channels in tests.
+	OnceTime time.Duration
 	// CallTimeout and Idle replace the defaults in tests.
 	CallTimeout, Idle time.Duration
 
 	mu    sync.Mutex
 	live  map[int64]*session
 	slots map[int64]chan struct{} // one start at a time per plugin: a slot has one gate
+	round map[int64]bool          // plugins whose triggers are running
+	told  map[int64]time.Time     // when the owner last heard that a trigger fails (a restart forgets it)
+	busy  map[runKey]time.Time    // since when a trigger waits for its slot
+	ones  map[int64]*oneShot
 }
 
 // errBadTools is a plugin whose list of tools Baton does not take.
@@ -85,7 +98,7 @@ func (m *Manager) starting(ctx context.Context, id int64) (unlock func(), err er
 	case l <- struct{}{}:
 		return func() { <-l }, nil
 	case <-ctx.Done():
-		return nil, errors.New("the plugin is being checked; try again later")
+		return nil, errBusy
 	}
 }
 
@@ -99,9 +112,11 @@ type session struct {
 	meter meter
 	// approved is the digest the session was started and compared with.
 	approved string
-	idle     *time.Timer
-	calls    int
-	turn     chan struct{} // a place for each call at work, maxCalls of them
+	// placed is set under the starting lock, before the program starts: only then can it hold the slot.
+	placed bool
+	idle   *time.Timer
+	calls  int
+	turn   chan struct{} // a place for each call at work, maxCalls of them
 }
 
 func (m *Manager) log() *slog.Logger {
@@ -190,6 +205,9 @@ func (m *Manager) Check(ctx context.Context, id int64) (Plugin, error) {
 	if err != nil {
 		return Plugin{}, err
 	}
+	if !p.HasMCP() {
+		return Plugin{}, errors.New("this plugin has no tools to list; try its parts instead")
+	}
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 	unlock, err := m.starting(ctx, id)
@@ -239,7 +257,7 @@ func (m *Manager) connect(ctx context.Context, p Plugin, s *session, install boo
 		text := mask(err.Error(), keys)
 		if s.conn != nil {
 			_ = s.conn.Close()
-			if t := strings.TrimSpace(mask(s.conn.Tail(), keys)); t != "" {
+			if t := strings.TrimSpace(maskTail(s.conn.Tail(), keys)); t != "" {
 				text += ": " + t
 			}
 		}
@@ -300,19 +318,38 @@ func (m *Manager) connect(ctx context.Context, p Plugin, s *session, install boo
 }
 
 func (m *Manager) startSlot(ctx context.Context, p Plugin, s *session, keys map[string]string, install bool) error {
+	conn, err := m.open(ctx, p, Start{Command: p.Manifest.MCP[0].Command}, keys, install)
+	if err != nil {
+		return err
+	}
+	s.conn = conn
+	s.close = sync.OnceFunc(func() { _ = conn.Close() })
+	return nil
+}
+
+// open starts st.Command of the plugin in its slot; the caller holds the plugin's starting lock.
+func (m *Manager) open(ctx context.Context, p Plugin, st Start, keys map[string]string, install bool) (*Conn, error) {
 	if p.Slot < 1 || m.Gates == nil {
-		return errors.New("plugins that are programs need the plugin slots of the server (deploy/README.md, Plugins)")
+		return nil, errors.New("plugins that are programs need the plugin slots of the server (deploy/README.md, Plugins)")
 	}
 	var files []byte
 	if p.Source.Kind == KindGit {
 		var err error
 		if files, err = os.ReadFile(m.file(p.ID)); err != nil {
-			return errors.New("its files are missing; remove it and install it again")
+			return nil, errors.New("its files are missing; remove it and install it again")
 		}
 	}
-	st := Start{Key: fmt.Sprintf("%d-%d-%s", p.ID, p.Created.Unix(), p.Source.Version), Source: p.Source, Command: p.Manifest.MCP[0].Command, Install: install}
+	if miss := p.MissingSettings(""); len(miss) > 0 {
+		return nil, fmt.Errorf("its setting %s has no value", miss[0])
+	}
+	st.Key, st.Source, st.Install = fmt.Sprintf("%d-%d-%s", p.ID, p.Created.Unix(), p.Source.Version), p.Source, install
 	for _, k := range p.Manifest.Secrets {
 		st.Env = append(st.Env, k.Name+"="+keys[k.Name])
+	}
+	for _, x := range p.Manifest.Settings {
+		if v := p.Settings[""][x.Name]; v != "" && !x.PerProject {
+			st.Env = append(st.Env, x.Name+"="+v)
+		}
 	}
 	// While a package is fetched only its registry is reachable, and none of its code runs.
 	first := []string(nil)
@@ -328,12 +365,14 @@ func (m *Manager) startSlot(ctx context.Context, p Plugin, s *session, keys map[
 			m.log().Warn("plugin: host refused", "plugin", name, "host", host)
 		}))
 	})
-	if err != nil {
-		return err
+	if err == nil && gateErr != nil {
+		_ = conn.Close()
+		err = gateErr
 	}
-	s.conn = conn
-	s.close = sync.OnceFunc(func() { _ = conn.Close() })
-	return gateErr
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // remote is the transport of an address: Baton is the client, held to the plugin's hosts, without redirects.
@@ -421,6 +460,9 @@ func (m *Manager) use(ctx context.Context, p Plugin) (*session, error) {
 	var tools []Tool
 	unlock, err := m.starting(cctx, p.ID)
 	if err == nil {
+		m.mu.Lock()
+		s.placed = true
+		m.mu.Unlock()
 		tools, err = m.connect(cctx, p, s, false)
 		unlock()
 	}
@@ -499,13 +541,16 @@ func (m *Manager) done(id int64, s *session) {
 	})
 }
 
-// End closes the plugin's session; calls that are waiting for it fail.
+// End closes the plugin's session and its one-shot program; calls that are waiting for them fail.
 func (m *Manager) End(id int64) {
 	m.mu.Lock()
-	s := m.live[id]
+	s, one := m.live[id], m.ones[id]
 	delete(m.live, id)
 	m.mu.Unlock()
 	m.drop(s)
+	if one != nil {
+		one.stop()
+	}
 }
 
 func (m *Manager) drop(s *session) {
@@ -533,6 +578,7 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			m.sweep()
+			m.runTriggers(ctx)
 		}
 	}
 }
@@ -543,6 +589,7 @@ func (m *Manager) sweep() {
 	for id := range m.live {
 		ids = append(ids, id)
 	}
+	ones := slices.Collect(maps.Keys(m.ones))
 	m.mu.Unlock()
 	for _, id := range ids {
 		p, err := m.Store.Get(id)
@@ -550,14 +597,34 @@ func (m *Manager) sweep() {
 			m.End(id)
 		}
 	}
+	for _, id := range ones {
+		m.Recheck(id)
+	}
+}
+
+// Recheck ends the one-shot program a plugin is running if the owner no longer allows exactly that.
+func (m *Manager) Recheck(id int64) {
+	m.mu.Lock()
+	one := m.ones[id]
+	m.mu.Unlock()
+	if one == nil {
+		return
+	}
+	p, err := m.Store.Get(id)
+	if errors.Is(err, ErrUnknown) || err == nil && !one.allowed(p) {
+		one.stop()
+	}
 }
 
 // Close ends every running plugin.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	all := m.live
-	m.live = nil
+	all, ones := m.live, m.ones
+	m.live, m.ones = nil, nil
 	m.mu.Unlock()
+	for _, one := range ones {
+		one.stop()
+	}
 	for _, s := range all {
 		m.drop(s)
 	}
@@ -740,6 +807,18 @@ func clipRunes(s string, n int) string {
 		i++
 	}
 	return s
+}
+
+// maskTail is mask for the end of a longer text, which may begin in the middle of a key: that much is left out.
+func maskTail(s string, keys map[string]string) string {
+	if len(s) >= stderrTail {
+		longest := 0
+		for _, v := range keys {
+			longest = max(longest, len(v))
+		}
+		s = s[min(max(longest-1, 0), len(s)):]
+	}
+	return mask(s, keys)
 }
 
 // mask takes a plugin's keys out of text that leaves the plugin.

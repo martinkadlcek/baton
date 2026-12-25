@@ -47,6 +47,8 @@ type Source struct {
 	Kind    string `json:"kind"`
 	Ref     string `json:"ref"`
 	Version string `json:"version,omitempty"`
+	// Path is the plugin's folder in a git repository ("" = the top).
+	Path string `json:"path,omitempty"`
 }
 
 var (
@@ -59,6 +61,14 @@ var (
 
 // Validate checks a source before anything is fetched: only a fixed commit or an exact version.
 func (s Source) Validate() error {
+	if s.Path != "" {
+		if s.Kind != KindGit {
+			return errors.New("only a git repository has a folder")
+		}
+		if err := checkPath(s.Path); err != nil || strings.HasPrefix(s.Path, "-") || !oneLine(s.Path) || len(s.Path) > maxArg {
+			return errors.New("folder: want a path inside the repository, such as plugins/github")
+		}
+	}
 	switch s.Kind {
 	case KindGit:
 		if _, err := checkURL(s.Ref); err != nil {
@@ -110,6 +120,7 @@ func Wrap(src Source, m Manifest) (Package, error) {
 	if err := src.Validate(); err != nil {
 		return Package{}, err
 	}
+	m.Channels, m.Triggers, m.Settings = nil, nil, nil // those need a manifest of their own
 	switch src.Kind {
 	case KindURL:
 		host, err := checkURL(src.Ref)
@@ -263,9 +274,16 @@ func fetchGit(ctx context.Context, dir string, src Source, proxyURL string) (Pac
 		}
 		return Package{}, fmt.Errorf("could not fetch commit %s: %w", src.Version[:10], err)
 	}
+	tree := src.Version
+	if src.Path != "" {
+		tree += ":" + src.Path
+	}
 	// Tree entries first: archive would follow export-ignore and export-subst attributes, so blobs are read one by one.
-	list, err := git(8<<20, "--git-dir="+repo, "ls-tree", "-r", "-l", "-z", "--full-tree", src.Version)
+	list, err := git(8<<20, "--git-dir="+repo, "ls-tree", "-r", "-l", "-z", "--full-tree", tree)
 	if err != nil {
+		if src.Path != "" && !tooBig.Load() {
+			return Package{}, fmt.Errorf("there is no folder %q in that commit", src.Path)
+		}
 		return Package{}, err
 	}
 	var buf bytes.Buffer
@@ -316,6 +334,9 @@ func fetchGit(ctx context.Context, dir string, src Source, proxyURL string) (Pac
 		return Package{}, err
 	}
 	if manifest == nil {
+		if src.Path != "" {
+			return Package{}, fmt.Errorf("there is no %s in the folder %s of that commit", ManifestFile, src.Path)
+		}
 		return Package{}, fmt.Errorf("there is no %s at the top of that commit", ManifestFile)
 	}
 	m, err := ParseManifest(manifest)

@@ -1,0 +1,17 @@
+name = "pushover"
+version = "1.0.0"
+description = "Sends Baton's notifications to your phone through Pushover"
+
+[[secret]]
+name = "PUSHOVER_TOKEN"
+help = "The API token of your application on pushover.net"
+
+[[secret]]
+name = "PUSHOVER_USER"
+help = "Your user key on pushover.net"
+
+[network]
+hosts = ["api.pushover.net"]
+
+[[channel]]
+command = ["python3", "send"]

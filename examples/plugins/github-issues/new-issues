@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Prints one JSON task for every open issue. Baton files each key once, so this program remembers nothing."""
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+API = os.environ.get("GITHUB_API", "https://api.github.com")  # tests use another one
+
+
+def main():
+    repo = os.environ["REPO"].strip()
+    if not re.fullmatch(r"[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+", repo):
+        sys.exit("REPO: want owner/name")
+    request = urllib.request.Request(
+        f"{API}/repos/{repo}/issues?state=open&sort=created&direction=desc&per_page=50",
+        headers={"Accept": "application/vnd.github+json", "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                 "User-Agent": "baton-github-issues"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            issues = json.load(answer)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"GitHub answered {e.code} for {repo}")
+    except urllib.error.URLError as e:
+        sys.exit(f"GitHub cannot be reached: {e.reason}")
+    for issue in reversed(issues):  # oldest first
+        if "pull_request" in issue:
+            continue
+        print(json.dumps({
+            "key": issue["html_url"],
+            "title": f"GitHub #{issue['number']}: {issue['title']}"[:300],
+            "text": issue.get("body") or "",
+        }))
+
+
+main()
