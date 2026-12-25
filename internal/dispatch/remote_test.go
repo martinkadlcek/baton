@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -675,24 +676,21 @@ func TestRemoteCancelImportsBundleAtOnce(t *testing.T) {
 	}
 }
 
-// A remote run that timed out before any commit is retried once through the
-// runner, on the same item, with the previous attempt in its prompt.
-func TestRemoteTransientRetried(t *testing.T) {
+// A remote run whose gate failed is retried once through the runner, on the same item, with the previous
+// attempt in its prompt.
+func TestRemoteRunRetried(t *testing.T) {
 	f := newFixture(t)
 	p := f.repo("alpha", projects.TrackTracked, backlogMD("- [ ] T-1 Do the thing @agent size:s"))
 	fr := newFakeRemote(t)
 	calls := 0
 	fr.agent = func(work string, req RemoteRequest) RemoteResult {
 		calls++
-		if calls == 1 {
-			return RemoteResult{USD: 1, Error: "claude: context deadline exceeded", ErrKind: ErrKindTimeout}
-		}
-		if err := os.WriteFile(filepath.Join(work, "x.txt"), []byte("x\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(work, "x.txt"), fmt.Appendf(nil, "x %d\n", calls), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		git(t, work, "add", "-A")
 		git(t, work, "commit", "-q", "-m", "agent work")
-		return RemoteResult{USD: 1, Gate: &RemoteGate{Results: []gate.Result{{Check: "go-test", OK: true, Blocking: true}}}}
+		return RemoteResult{USD: 1, Gate: &RemoteGate{Results: []gate.Result{{Check: "go-test", OK: calls > 1, Blocking: true}}}}
 	}
 	d := f.remoteDispatcher(fr)
 	if _, err := d.RunNow(context.Background(), p.ID, "T-1"); err != nil {

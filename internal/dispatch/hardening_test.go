@@ -406,7 +406,7 @@ func TestDrainBlocksWithoutCountingWhenNoRequeueIsLeft(t *testing.T) {
 		want   backlog.Status
 	}{
 		{"the failed run was itself a retry", []func(f *fixture) error{
-			func(*fixture) error { return context.DeadlineExceeded }, // timeout: retried at once, not counted
+			func(*fixture) error { return nil }, // its gate fails: a fix run at once, not counted
 			func(f *fixture) error { drainOn(f); return runnerGone },
 		}, backlog.Blocked},
 		{"the item was requeued once already", []func(f *fixture) error{
@@ -420,15 +420,19 @@ func TestDrainBlocksWithoutCountingWhenNoRequeueIsLeft(t *testing.T) {
 			f.cfg.Dispatch.Breaker.InfraFailures = 1 // one counted infrastructure failure would trip it
 			p := f.repo("alpha", projects.TrackTracked, backlogMD("- [ ] T-1 One @agent size:s"))
 			calls := 0
-			r := &fakeRunner{fn: func(context.Context, RunSpec) RunResult {
+			commit := commitRunner(t).fn
+			r := &fakeRunner{fn: func(ctx context.Context, s RunSpec) RunResult {
 				i := calls
 				calls++
 				if i >= len(c.rounds) {
 					return RunResult{Err: errors.New("unexpected extra run")}
 				}
-				return RunResult{Err: c.rounds[i](f)}
+				if err := c.rounds[i](f); err != nil {
+					return RunResult{Err: err}
+				}
+				return commit(ctx, s)
 			}}
-			d := f.dispatcher(r, true)
+			d := f.dispatcher(r, false)
 			for i := 0; calls < len(c.rounds); i++ {
 				if i > 3 {
 					t.Fatalf("only %d of %d runs happened", calls, len(c.rounds))

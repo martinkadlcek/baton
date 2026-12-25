@@ -65,6 +65,9 @@ func (r *Registry) ConfigureAs(name string, cfg map[string]string, who string) e
 	if err != nil {
 		return err
 	}
+	if k.name == "telegram" && (before["chat_id"] != after["chat_id"] || before["user_id"] != after["user_id"]) {
+		r.telegramChanged(who)
+	}
 	keys := make([]string, 0, len(cfg))
 	for key := range cfg {
 		keys = append(keys, key)

@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"baton/internal/events"
+	"baton/internal/orchestrator"
 	"baton/internal/projects"
 	"baton/internal/restrict"
 	"baton/internal/satellite"
@@ -30,6 +32,10 @@ type Informer struct {
 	DB *state.DB
 	// Send delivers one message (the Telegram notifier, already limited to 500 characters).
 	Send func(title, body string) error
+	// Announce sends a message with buttons to the owner's chat; nil, or an error, falls back to Send.
+	Announce func(text string, m *Markup) error
+	// Lang is the language of the buttons (nil = English).
+	Lang func() orchestrator.Lang
 	// Enabled is the master switch (the notify setting).
 	Enabled func() bool
 	Log     *slog.Logger
@@ -51,7 +57,7 @@ type Informer struct {
 	cursor   int64
 	ackAt    int64
 	ackID    string // with ackAt: the last acknowledged command reported
-	pending  []string
+	pending  []line
 	first    time.Time
 	sent     []time.Time
 	dropped  int
@@ -146,7 +152,19 @@ func (i *Informer) on(kind string) bool {
 	return KindOn(i.DB, kind)
 }
 
-func (i *Informer) enqueue(now time.Time, line string) {
+// line is one update that waits to be sent; retry, when set, is the failed run a Retry button names.
+type line struct{ text, retry, label string }
+
+func (i *Informer) lang() orchestrator.Lang {
+	if i.Lang != nil {
+		return i.Lang()
+	}
+	return orchestrator.LangEN
+}
+
+func (i *Informer) enqueue(now time.Time, text string) { i.enqueueLine(now, line{text: text}) }
+
+func (i *Informer) enqueueLine(now time.Time, l line) {
 	if len(i.pending) == 0 {
 		i.first = now
 	}
@@ -154,12 +172,14 @@ func (i *Informer) enqueue(now time.Time, line string) {
 		i.pending = i.pending[1:]
 		i.dropped++
 	}
-	i.pending = append(i.pending, clip(oneLine(line), maxLineLen))
+	l.text = clip(oneLine(l.text), maxLineLen)
+	i.pending = append(i.pending, l)
 }
 
 var (
 	runSuffixRE  = regexp.MustCompile(`\s*\((?:\$[0-9.]+, )?run [^)]*\)\s*$`)
 	decisionIDRE = regexp.MustCompile(`^D-\d+ `)
+	runIDRE      = regexp.MustCompile(`\brun (r-[0-9]+-[0-9a-f]+)`)
 	itemTokenRE  = regexp.MustCompile(`^[DT]-\d+`)
 )
 
@@ -189,7 +209,8 @@ func (i *Informer) scanEvents(now time.Time) {
 				missed.Failed++
 				break
 			}
-			i.enqueue(now, "Run blocked or failed: "+i.describe(e))
+			retry, label := i.retryRef(e)
+			i.enqueueLine(now, line{text: "Run blocked or failed: " + i.describe(e), retry: retry, label: label})
 		case e.Kind == "item_added" && lessonDecisionRE.MatchString(e.Text):
 			if i.on(KindDecision) {
 				lessons++
@@ -203,6 +224,20 @@ func (i *Informer) scanEvents(now time.Time) {
 	if len(evs) > 0 {
 		_ = settings.Set(i.DB, keyCursor, strconv.FormatInt(i.cursor, 10))
 	}
+}
+
+// retryRef is the run a Retry button may name for a failure: only with reviews from Telegram on, and never for a
+// project Telegram does not name. The press checks everything again.
+func (i *Informer) retryRef(e events.Event) (run, label string) {
+	m := runIDRE.FindStringSubmatch(e.Text)
+	if m == nil || !ReviewsOn(i.DB) {
+		return "", ""
+	}
+	p, err := projects.Get(i.DB, e.ProjectID)
+	if err != nil || i.Pol.Hidden(p.Profile, p.Name) {
+		return "", ""
+	}
+	return m[1], clip(oneLine(p.Name), 20) + " " + itemTokenRE.FindString(e.Text)
 }
 
 // routineRun reports an event of a routine run or an autopilot reviewer run (item ids "R-...").
@@ -341,7 +376,7 @@ func (i *Informer) flush(now time.Time) {
 		return
 	}
 	body, used := i.compose()
-	if !i.deliver(now, body) {
+	if !i.deliver(now, body, i.failureButtons(i.pending[:used])) {
 		return // the lines wait
 	}
 	i.pending = i.pending[used:]
@@ -352,7 +387,7 @@ func (i *Informer) flush(now time.Time) {
 }
 
 // deliver sends one message, unless the last failure is too fresh or the hour's messages are used up.
-func (i *Informer) deliver(now time.Time, body string) bool {
+func (i *Informer) deliver(now time.Time, body string, m *Markup) bool {
 	if now.Before(i.retryAt) {
 		return false
 	}
@@ -363,7 +398,15 @@ func (i *Informer) deliver(now time.Time, body string) bool {
 	if len(i.sent) >= i.maxPerHour() {
 		return false
 	}
-	if err := i.Send("Baton", body); err != nil {
+	send := func() error { return i.Send("Baton", body) }
+	if m != nil && i.Announce != nil {
+		if err := i.Announce(body, m); !errors.Is(err, ErrNotDelivered) {
+			send = func() error { return err } // sent, or perhaps sent: never at once a second time
+		} else {
+			i.log().Warn("telegram: message with buttons not sent, sending it plain", "err", clip(oneLine(err.Error()), 200))
+		}
+	}
+	if err := send(); err != nil {
 		msg := clip(oneLine(err.Error()), 200)
 		if msg != i.lastFail {
 			i.lastFail = msg
@@ -377,14 +420,35 @@ func (i *Informer) deliver(now time.Time, body string) bool {
 	return true
 }
 
+// maxRetryButtons is how many Retry buttons one message carries.
+const maxRetryButtons = 5
+
+// failureButtons are Retry per failure and Open; nil when no line is a failure that can be retried.
+func (i *Informer) failureButtons(lines []line) *Markup {
+	l := i.lang()
+	var rows [][]Button
+	for _, x := range lines {
+		if x.retry != "" && len(rows) < maxRetryButtons {
+			rows = append(rows, []Button{{Text: l.Tr("Retry ", "Zopakovat ") + x.label, Data: cbData(actRetry, 1, x.retry)}})
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if i.Link != "" {
+		rows = append(rows, []Button{{Text: l.Tr("Open", "Otevřít"), URL: i.Link}})
+	}
+	return &Markup{Rows: rows}
+}
+
 // compose writes as many pending lines as fit and returns how many it used.
 func (i *Informer) compose() (string, int) {
 	var b strings.Builder
 	used := 0
 	for _, l := range i.pending {
-		add := l
+		add := l.text
 		if b.Len() > 0 {
-			add = "\n" + l
+			add = "\n" + l.text
 		}
 		if b.Len()+len([]rune(add)) > informLimit-40 && used > 0 {
 			break
@@ -450,15 +514,15 @@ func (i *Informer) quietEnded(now time.Time) {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
 		}
 	}
-	line := fmt.Sprintf("%d updates while quiet (%s): see the board", m.total(), strings.Join(parts, ", "))
+	sum := fmt.Sprintf("%d updates while quiet (%s): see the board", m.total(), strings.Join(parts, ", "))
 	if i.Link != "" {
-		line += " " + i.Link
+		sum += " " + i.Link
 	}
 	if err := settings.Set(i.DB, keyQuietMissed, ""); err != nil {
 		i.log().Warn("telegram: quiet count", "err", err)
 		return // counted again next time rather than sent twice
 	}
-	i.pending = append(i.pending, line) // not clipped like the other lines: it carries the link
+	i.pending = append(i.pending, line{text: sum}) // not clipped like the other lines: it carries the link
 	if len(i.pending) == 1 {
 		i.first = now
 	}

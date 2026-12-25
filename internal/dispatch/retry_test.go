@@ -114,11 +114,10 @@ func TestAutomaticRetry(t *testing.T) {
 		noRetry  bool
 		retryEvt bool
 	}{
-		{name: "timeout twice is retried once, then blocked",
-			fns: func(*testing.T) []func(context.Context, RunSpec) RunResult {
-				return fns(fails(timeout, "", 0), fails(timeout, "", 0))
-			},
-			pass: true, runs: 2, status: backlog.Blocked, note: afterRetryNote, reason0: "timeout after", retryEvt: true},
+		// T-113: started again unchanged, a run that used all its time only did so again.
+		{name: "timeout is not retried",
+			fns:  func(*testing.T) []func(context.Context, RunSpec) RunResult { return fns(fails(timeout, "", 0)) },
+			pass: true, runs: 1, status: backlog.Blocked, note: "too big for one run", reason0: "timeout after", noRetry: true},
 		{name: "rate limit without another engine goes back to Ready for a delayed retry",
 			fns: func(*testing.T) []func(context.Context, RunSpec) RunResult {
 				return fns(fails(errors.New("claude exited with 1: 429 Too Many Requests"), "", 0))
@@ -137,8 +136,15 @@ func TestAutomaticRetry(t *testing.T) {
 			fns:  func(t *testing.T) []func(context.Context, RunSpec) RunResult { return fns(commitThenCrash(t)) },
 			pass: true, runs: 1, status: backlog.Blocked, noRetry: true},
 		{name: "retry blocked by the budget falls back to block",
-			fns:  func(*testing.T) []func(context.Context, RunSpec) RunResult { return fns(fails(timeout, "", 49)) },
-			pass: true, runs: 1, status: backlog.Blocked, note: "automatic retry not started: ", reason0: "timeout after", noRetry: true},
+			fns: func(t *testing.T) []func(context.Context, RunSpec) RunResult {
+				commit := commitRunner(t).fn
+				return fns(func(ctx context.Context, s RunSpec) RunResult {
+					res := commit(ctx, s)
+					res.USD = 49
+					return res
+				})
+			},
+			pass: false, runs: 1, status: backlog.Blocked, note: "automatic retry not started: ", reason0: "gates failed", noRetry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

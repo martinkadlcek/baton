@@ -383,7 +383,8 @@ func TestE2EAutopilot(t *testing.T) {
 		t.Fatalf("after the revert the task is %v, want Ready (the revert undoes its move to Done)", got)
 	}
 
-	// 7. A reviewer that asks for changes, or answers badly, leaves the item In review.
+	// 7. A reviewer that asks for changes sends the run back once; the second time, or when it answers badly,
+	// the item stays In review for the owner.
 	for i, tc := range []struct{ text, outcome string }{
 		{`{"verdict":"request_changes","findings":["it breaks the build"]}`, autopilot.OutcomeNotApproved},
 		{"Looks good! " + `{"verdict":"approve","findings":[]}`, autopilot.OutcomeNotApproved},
@@ -398,7 +399,25 @@ func TestE2EAutopilot(t *testing.T) {
 		}
 		x.srv.d.Wait()
 		setVerdict(tc.text)
+		told := len(x.sent.all())
 		x.srv.autopilot.Tick(x.ctx)
+		if i == 0 {
+			back := itemIn(t, x.srvGamma, title)
+			note := ""
+			for _, n := range back.Notes {
+				if n.Key == backlog.KeyFeedback {
+					note = n.Text
+				}
+			}
+			if back.Status != backlog.Ready || !strings.Contains(note, "it breaks the build") || len(x.sent.all()) != told {
+				t.Fatalf("the first request for changes: status %v, feedback %q, %d messages", back.Status, note, len(x.sent.all())-told)
+			}
+			if code, resp := x.browser("POST", "/api/runs/"+id+"/"+it.ID, "{}"); code != 200 {
+				t.Fatalf("run again: %d %s", code, resp)
+			}
+			x.srv.d.Wait()
+			x.srv.autopilot.Tick(x.ctx)
+		}
 		// (a bookkeeping commit of BACKLOG.md may move main; the run's branch must not be in it)
 		branch := mustRun(t, db, id, it.ID).Branch
 		merged := exec.Command("git", "-C", x.srvGamma.Path, "merge-base", "--is-ancestor", "refs/heads/"+branch, "main").Run() == nil

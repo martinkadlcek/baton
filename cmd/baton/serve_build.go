@@ -588,6 +588,16 @@ func (s *serve) wireTelegram(e *env, log *slog.Logger, deps serveDeps, reg *conn
 	if cfg.Server.PublicHost != "" {
 		inf.Link = "https://" + cfg.Server.PublicHost + "/#/board"
 	}
+	inf.Lang = bot.Language
+	inf.Announce = announcer(func(text string, m *telegram.Markup) error { return bot.Announce(context.Background(), text, m) },
+		func(text string) { sendToOthers(sender, log, "Baton", text) })
+	s.web.TelegramUser = func() int64 {
+		l, err := reg.TelegramLink()
+		if err != nil {
+			return 0
+		}
+		return l.User
+	}
 	s.d.OnReview = nil
 	s.tgBot, s.tgInform = bot, inf
 	// An investigation started from Telegram sends its answer to the chat (T-67).

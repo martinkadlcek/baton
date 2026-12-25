@@ -168,6 +168,7 @@ export function TelegramTwoWay({ c }: { c: Connector }) {
       </fieldset>
       <TelegramQuiet p={p} onChange={setPanel} />
       <TelegramAutostart p={p} onChange={setPanel} />
+      <TelegramReviews p={p} onChange={setPanel} />
       <DigestSwitch />
       <p className="muted helper__hint">At most 20 messages an hour; a burst is one message. In a group, every member sees the replies.</p>
       {error && (
@@ -275,6 +276,55 @@ function TelegramAutostart({ p, onChange }: { p: TelegramPanel; onChange: (p: Te
         />
       )}
       {error && p.autostart && (
+        <p className="error-note" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Reviews from Telegram": authority to merge approved results and to send work back from the chat. Off by
+ * default; turning it on takes a fresh passkey check, turning it off does not.
+ */
+function TelegramReviews({ p, onChange }: { p: TelegramPanel; onChange: (p: TelegramPanel) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const set = async (on: boolean) => {
+    setError(null);
+    try {
+      onChange(await withStepUp(() => api.telegramReviews(on)));
+    } catch (e) {
+      setError(errText(e));
+      throw e; // the confirmation dialog shows it too
+    }
+  };
+  return (
+    <div className="helper__row" data-testid="telegram-reviews" data-on={p.reviews}>
+      <span>
+        <strong>{p.reviews ? "You can merge and send back results from Telegram" : "Telegram only shows results"}</strong>
+        <span className="muted">
+          {" "}
+          {p.reviews
+            ? "Only results that Merge all approved would take, at most 20 a day, each with a second tap. Sending /stop turns this off too."
+            : "Send /review to look through them. Turn this on to merge approved ones, send work back and retry failed tasks there."}
+        </span>
+      </span>
+      {p.reviews ? (
+        <button type="button" className="btn btn--sm" onClick={() => void set(false).catch(() => undefined)} data-testid="telegram-reviews-off">
+          Turn off
+        </button>
+      ) : (
+        <ConfirmButton
+          label="Turn on reviews"
+          title="Merge and send back results from Telegram?"
+          sentence="Anyone holding your unlocked Telegram could then merge results that passed the checks and the AI review, at most 20 a day. Production branches, protected files and tasks tagged #security, #prod, #data or #needs-* still wait for you here."
+          confirmLabel="Turn on"
+          danger={false}
+          onConfirm={() => set(true)}
+        />
+      )}
+      {error && p.reviews && (
         <p className="error-note" role="alert">
           {error}
         </p>

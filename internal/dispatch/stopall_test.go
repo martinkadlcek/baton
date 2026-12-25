@@ -3,7 +3,6 @@ package dispatch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -151,13 +150,13 @@ func TestRetryRefusedWhilePausedOrStopped(t *testing.T) {
 		t.Run(tc.key, func(t *testing.T) {
 			f := newFixture(t)
 			p := f.repo("alpha", projects.TrackTracked, backlogMD("- [ ] T-1 Add the thing @agent size:s"))
-			timeout := fmt.Errorf("claude: %w", context.DeadlineExceeded)
-			r := attempts(t, func(context.Context, RunSpec) RunResult {
-				// the stop arrives while the first attempt runs; it then fails transiently
+			commit := commitRunner(t).fn
+			r := attempts(t, func(ctx context.Context, s RunSpec) RunResult {
+				// the stop arrives while the first attempt runs; its gate then fails
 				_ = settings.Set(f.db, tc.key, "true")
-				return RunResult{Err: timeout}
+				return commit(ctx, s)
 			})
-			d := f.dispatcher(r, true)
+			d := f.dispatcher(r, false)
 			if _, err := d.RunNow(context.Background(), p.ID, "T-1"); err != nil {
 				t.Fatal(err)
 			}

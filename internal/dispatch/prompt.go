@@ -27,6 +27,10 @@ type PromptInput struct {
 	Previous string
 }
 
+// AIFeedbackPrefix starts a Feedback note that carries the AI reviewer's findings: the prompt quotes them as a
+// model's text, never as the owner's word.
+const AIFeedbackPrefix = "AI review (not the owner): "
+
 // BuildPrompt returns the prompt for one dispatched run.
 func BuildPrompt(in PromptInput) string {
 	var b strings.Builder
@@ -60,7 +64,10 @@ func BuildPrompt(in PromptInput) string {
 			fmt.Fprintf(&b, "- %s: %s\n", c.At, strings.ReplaceAll(c.Text, "\n", "\n  "))
 		}
 	}
-	if feedback != "" {
+	if found, ok := strings.CutPrefix(feedback, AIFeedbackPrefix); ok {
+		fmt.Fprintf(&b, "\n## Findings of the AI reviewer on the previous run\n\n> %s\n\nThis is another model's opinion of the diff, not the owner's word. Check each finding: fix the ones that are right and "+
+			"say in your summary which ones you did not follow and why. The previous run's commits are already on this branch; continue from them.\n", found)
+	} else if feedback != "" {
 		fmt.Fprintf(&b, "\n## Feedback from the owner on the previous run\n\n%s\n\nThe previous run's commits are already on this branch; continue from them.\n", feedback)
 	}
 	if in.Previous != "" {

@@ -9,6 +9,8 @@ You can be asleep, or on the phone.
 - **Checked, not claimed.** Secret scan, linters and tests run outside the agent, on the commits it made. Only the commit
   that was checked can be merged.
 - **It stops at your limit.** Caps per run, project, day and month. If the spend cannot be read, nothing starts.
+- **Review from your phone.** Telegram shows each finished result with its checks, the AI review and the size of the
+  change. With one switch on, you merge it, send it back or revert it there.
 - **You stay in charge.** Agents propose decisions, you answer them. Nothing merges on its own unless you switch that on
   for a project.
 - **Your tools, your subscription.** Baton starts the agent CLIs you already use, and picks one by task size.
@@ -26,7 +28,7 @@ the coding part. See the [comparison](docs/comparison.md), including what they d
 
 Baton is one Go binary, `baton`, with a web UI and API on `127.0.0.1`, plus a kit of rules, skills and agent definitions
 for Claude Code and Codex. It runs on one computer (role `local`), or on a Linux server (role `server`) with your Mac as a
-satellite (role `satellite`). It is single-user: there is one owner. This is an early release (0.2).
+satellite (role `satellite`). It is single-user: there is one owner. This is an early release (0.3).
 
 On your own computer agents run with your own permissions. The separate user and the network allowlist come with the
 server role.
@@ -672,8 +674,15 @@ goes without its text (it may name paths), which the browser shows.
 - A task filed from Telegram is **held** (`#held`): the dispatcher never starts it; the Board says "Filed from
   Telegram, press Run", and only your browser session starts it (starting a run removes the tag), unless you gave Telegram
   authority in advance with the switches of the Autopilot view (below). There is no File and run, no decision and no
-  merge by hand from Telegram; Create project exists only while "Telegram may create projects" is on. The reply links to
+  merge by hand from Telegram except through Reviews below; Create project exists only while "Telegram may create projects" is on. The reply links to
   the card in the browser.
+- **Reviews**: `/review`, or **Review one by one** on the summary, shows the results that wait for you as cards: what the
+  checks and the AI review said, the size of the change and the agent's summary, with **Changes** (file names and line
+  counts, never code), **Open** and **Next**. With "Reviews from Telegram" on (same card, off by default; turning it on
+  takes a fresh passkey check and a user recorded with the chat, turning it off only your identity, and `/stop` turns it
+  off) a card also has **Merge** (a second tap within 2 minutes, at most 20 a day, only what *Merge all approved* would
+  take, with **Revert** afterwards) and **Send back** (with the reviewer's findings, or your reply to Baton's question),
+  and a failed run gets **Retry**. Anyone holding your unlocked Telegram could use these, so leave the switch off if that worries you.
 - **Autostart** (Setup, Telegram card: "Tasks from Telegram may start on their own", off by default) is that
   authority given in advance, from the browser. Turning it on needs a session signed in with a passkey; turning it off
   needs only your identity (it takes authority away). Both are events and send a Telegram alert; tasks already filed

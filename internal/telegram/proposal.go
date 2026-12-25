@@ -177,6 +177,10 @@ func (b *Bot) callback(ctx context.Context, cl *Client, cb *Callback) {
 		b.revertButton(ctx, cl, cb, id)
 		return
 	}
+	if reviewAction(action) {
+		b.reviewButton(ctx, cl, cb, action, extra)
+		return
+	}
 	m, err := b.Svc.Get(id)
 	if err != nil || m.Thread != b.Svc.TelegramThread() {
 		toast(b.threadLang().Tr("That proposal is old.", "Tento návrh je starý."))

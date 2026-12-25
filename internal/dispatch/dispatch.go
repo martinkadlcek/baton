@@ -79,12 +79,13 @@ const (
 	CauseStopped     = "stopped"      // the owner stopped it (set while it runs, see StopAll)
 	CauseAlreadyDone = "already_done" // the work was on the base branch already
 	CauseRebase      = "rebase"       // sent back only to bring its branch up to date
+	CauseAIReview    = "ai_review"    // sent back by the autopilot with the AI reviewer's findings
 )
 
 // KnownCause returns c when it is one of the causes, else "".
 func KnownCause(c string) string {
 	switch c {
-	case CauseRequeued, CauseStopped, CauseAlreadyDone, CauseRebase:
+	case CauseRequeued, CauseStopped, CauseAlreadyDone, CauseRebase, CauseAIReview:
 		return c
 	}
 	return ""
@@ -593,6 +594,22 @@ func (d *Dispatcher) Retry(ctx context.Context, projectID, itemID string) (Run, 
 		return Run{}, err
 	}
 	return run, nil
+}
+
+// Requeue puts a Blocked task back to Ready (its branch kept) without starting it: the dispatcher picks it up
+// under every limit (hold, tags, budget, pause, drain, breaker), unlike the owner's own Retry.
+func Requeue(db *state.DB, projectID, itemID string) error {
+	p, err := projects.Get(db, projectID)
+	if err != nil {
+		return err
+	}
+	_, err = setItem(db, p, itemID, backlog.Ready, func(cur *backlog.Item) error {
+		if cur.Status != backlog.Blocked || cur.Kind != backlog.KindTask {
+			return fmt.Errorf("%w (%s)", ErrNotBlocked, cur.Status)
+		}
+		return nil
+	}, map[string]string{backlog.KeyBlocked: ""})
+	return err
 }
 
 // runNow is RunNow with d.mu held.
@@ -1281,7 +1298,7 @@ func runCost(db *state.DB, prices usage.Prices, r Run) float64 {
 func failReason(err error, timeoutMin int) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Sprintf("timeout after %d min", timeoutMin)
+		return fmt.Sprintf("timeout after %d min: too big for one run, split it or retry it", timeoutMin)
 	case errors.Is(err, context.Canceled):
 		return ReasonInterrupted
 	}
@@ -1717,6 +1734,22 @@ func MarkRebase(db *state.DB, id string) error {
 		return fmt.Errorf("run %s: %w", id, err)
 	}
 	return nil
+}
+
+// SetCause records why run id is about to go back to its agent (CauseAIReview, CauseRebase; "" takes it back).
+func SetCause(db *state.DB, id, cause string) error {
+	if _, err := db.Exec(`UPDATE runs SET cause = ? WHERE id = ? AND state = ?`, cause, id, StateReview); err != nil {
+		return fmt.Errorf("run %s: %w", id, err)
+	}
+	return nil
+}
+
+// SentBackFor counts the item's runs that went back, or were about to, for cause.
+func SentBackFor(db *state.DB, projectID, itemID, cause string) (int, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM runs WHERE project_id = ? AND item_id = ? AND cause = ?`,
+		projectID, itemID, cause).Scan(&n)
+	return n, err
 }
 
 func insertRun(db *state.DB, r Run) error {

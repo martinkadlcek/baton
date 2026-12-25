@@ -19,11 +19,14 @@ import (
 //	                          ends it (only reduces what Baton sends: his identity, no passkey; audited)
 //	PUT /api/telegram/autostart {on} turns "Tasks from Telegram may start on their own" on or off
 //	                          (a session signed in with a passkey; audited; an alert on Telegram)
+//	PUT /api/telegram/reviews {on} turns "Reviews from Telegram" on (a passkey check from the last 5 minutes
+//	                          and a recorded Telegram user) or off (his identity); audited; an alert
 func (s *Server) registerTelegram(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/telegram", s.telegramGet)
 	mux.HandleFunc("PUT /api/telegram/notify", s.telegramNotify)
 	mux.HandleFunc("PUT /api/telegram/quiet", s.telegramQuiet)
 	mux.HandleFunc("PUT /api/telegram/autostart", s.telegramAutostart)
+	mux.HandleFunc("PUT /api/telegram/reviews", s.telegramReviews)
 }
 
 func (s *Server) telegramWho(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -126,6 +129,50 @@ func (s *Server) telegramAutostart(w http.ResponseWriter, r *http.Request) {
 			state = "on: tasks from Telegram may start on their own in server projects whose agents are allowed"
 		}
 		s.alertAsync("Baton: Telegram autostart changed", fmt.Sprintf("Baton: autostart for tasks from Telegram was turned %s (by %s).", state, who))
+	}
+	writeJSON(w, telegram.PanelOf(s.DB))
+}
+
+// errNoTelegramUser refuses "Reviews from Telegram" while Baton does not know whose presses to obey.
+var errNoTelegramUser = errors.New("no Telegram user is recorded with the chat: pick your chat again on this card, then turn this on")
+
+// telegramReviews is PUT /api/telegram/reviews {"on": true|false}: the owner's authority to merge approved
+// results and to send work back from Telegram (T-113). On needs a passkey assertion from the last five minutes
+// and a user recorded with the chat; off needs only his identity.
+func (s *Server) telegramReviews(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On *bool `json:"on"`
+	}
+	if err := readJSON(r, &req); err != nil || req.On == nil {
+		if _, ok := s.telegramWho(w, r); ok {
+			writeErr(w, http.StatusBadRequest, errors.New(`body must be {"on": true|false}`))
+		}
+		return
+	}
+	var who string
+	var ok bool
+	if *req.On {
+		who, ok = s.allowFresh(w, r, "telegram", "turning on reviews from Telegram")
+	} else {
+		who, ok = s.telegramWho(w, r)
+	}
+	if !ok {
+		return
+	}
+	if *req.On && (s.TelegramUser == nil || s.TelegramUser() == 0) {
+		writeErr(w, http.StatusConflict, errNoTelegramUser)
+		return
+	}
+	if telegram.ReviewsOn(s.DB) != *req.On {
+		if err := telegram.SetReviews(s.DB, *req.On, who); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		state := "off"
+		if *req.On {
+			state = "on: approved results may be merged and work sent back from this chat"
+		}
+		s.alertAsync("Baton: reviews from Telegram changed", fmt.Sprintf("Baton: reviews from Telegram were turned %s (by %s).", state, who))
 	}
 	writeJSON(w, telegram.PanelOf(s.DB))
 }

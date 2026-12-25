@@ -19,8 +19,8 @@ import (
 	"baton/internal/state"
 )
 
-// Transient failure kinds (never a gate or test failure). A timeout is retried once at once
-// (a task kind of failure); every other kind is an infrastructure failure: the platform, not the
+// Transient failure kinds (never a gate or test failure). A timeout is the
+// task's (too big for one run) and is not retried; every other kind is an infrastructure failure: the platform, not the
 // task, failed, so the item goes back to Ready for a delayed retry and the circuit breaker counts it.
 const (
 	TransientTimeout   = "timeout"
@@ -226,8 +226,8 @@ func (d *Dispatcher) retryTransient(r live, res RunResult, reason string) bool {
 		return false
 	}
 	kind := transientKind(res.Err, res.Summary, logTail(r.logDir), d.committed(r))
-	if kind == "" {
-		return false
+	if kind == "" || kind == TransientTimeout {
+		return false // a run that used all its time would only do so again (T-113)
 	}
 	if kind == TransientRunner && d.Draining() {
 		// A forced deploy restarts the runner before Baton, which kills the agents: the runner

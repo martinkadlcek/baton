@@ -213,7 +213,7 @@ func (f FactsSource) live(cat *orchestrator.Catalogue, now time.Time) Live {
 	since := now.Add(-24 * time.Hour).Unix()
 	_ = f.DB.QueryRow(`SELECT COALESCE(SUM(state = 'merged'), 0), COALESCE(SUM(state = 'failed'), 0) FROM runs WHERE ended >= ?`, since).Scan(&lv.Merged, &lv.Failed)
 	_ = f.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE state = 'review'`).Scan(&lv.InReview)
-	_ = f.DB.QueryRow(`SELECT COUNT(*) FROM autopilot_reviews WHERE merged = 1 AND at >= ?`, since).Scan(&lv.AutoMerged)
+	_ = f.DB.QueryRow(`SELECT COUNT(*) FROM autopilot_reviews WHERE merged = 1 AND outcome = 'merged' AND at >= ?`, since).Scan(&lv.AutoMerged)
 
 	lv.Stopped = autopilot.Off(f.DB)
 	lv.Paused = settings.Bool(f.DB, settings.KeyDispatchPaused, false)

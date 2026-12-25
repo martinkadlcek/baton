@@ -1531,6 +1531,8 @@ export interface TelegramPanel {
   switches: Record<string, boolean>;
   /** "Tasks from Telegram may start on their own" (T-43); off by default */
   autostart: boolean;
+  /** "Reviews from Telegram" (T-113): merge approved results and send work back; off by default */
+  reviews: boolean;
   labels: Record<string, string>;
   kinds: string[];
   /** T-66: muted (all but decisions and alerts) until this time (RFC 3339); absent = not muted */
@@ -2235,6 +2237,7 @@ export const api = {
   stepUpBegin: () => request<WebAuthnOptionsJSON>("POST", "/auth/stepup/begin"),
   stepUpFinish: (assertion: WebAuthnCredentialJSON) => request<OkResponse>("POST", "/auth/stepup/finish", assertion),
   /** T-43: turn "Tasks from Telegram may start on their own" on or off (a passkey session; the owner gets a message). */
+  telegramReviews: (on: boolean) => request<TelegramPanel>("PUT", "/api/telegram/reviews", { on }),
   telegramAutostart: (on: boolean) => request<TelegramPanel>("PUT", "/api/telegram/autostart", { on }),
   forgejoSSHKey: () => request<SSHKeyInfo>("POST", "/api/connectors/forgejo/ssh-key"),
   scanHostKeys: (host: string, fingerprint: string) =>

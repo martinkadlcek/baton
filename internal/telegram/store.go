@@ -160,9 +160,11 @@ type Panel struct {
 	IgnoredLast string          `json:"ignored_last,omitempty"`
 	Switches    map[string]bool `json:"switches"`
 	// Autostart is the switch "Tasks from Telegram may start on their own" (default off).
-	Autostart bool              `json:"autostart"`
-	Labels    map[string]string `json:"labels"`
-	Kinds     []string          `json:"kinds"`
+	Autostart bool `json:"autostart"`
+	// Reviews is the switch "Reviews from Telegram" (default off).
+	Reviews bool              `json:"reviews"`
+	Labels  map[string]string `json:"labels"`
+	Kinds   []string          `json:"kinds"`
 	// QuietUntil is when the mute set with /quiet or the card ends (RFC 3339; empty = not muted).
 	QuietUntil string `json:"quiet_until,omitempty"`
 }
@@ -170,7 +172,7 @@ type Panel struct {
 // PanelOf reads the card's data.
 func PanelOf(db *state.DB) Panel {
 	p := Panel{State: settings.Get(db, keyState, "not running"), Switches: map[string]bool{}, Kinds: Kinds, Labels: KindLabels,
-		Ignored: getInt(db, keyIgnored), Autostart: AutostartOn(db)}
+		Ignored: getInt(db, keyIgnored), Autostart: AutostartOn(db), Reviews: ReviewsOn(db)}
 	if at := getInt(db, keyStateAt); at > 0 {
 		p.StateAt = time.Unix(at, 0).UTC().Format(time.RFC3339)
 	}

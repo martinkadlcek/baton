@@ -301,3 +301,50 @@ func TestAllowingAgentsAndAutostartNeedAFreshPasskeyCheck(t *testing.T) {
 		t.Fatalf("autostart on after the step-up: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// T-113: reviews from Telegram need a fresh passkey check and a recorded Telegram user to turn on; off needs
+// only the owner's identity. Both are recorded and announced.
+func TestTelegramReviewsRoute(t *testing.T) {
+	e := newHoldEnv(t)
+	as, _ := askServer(t)
+	e.s.Ask = as.Ask
+	user := int64(0)
+	e.s.TelegramUser = func() int64 { return user }
+	e.h = e.s.Handler()
+	put := func(body string) *httptest.ResponseRecorder {
+		return tgDo(t, e.s, "PUT", "/api/telegram/reviews", body)
+	}
+	refused := func(what string, code int) {
+		t.Helper()
+		if rec := put(`{"on":true}`); rec.Code != code || telegram.ReviewsOn(e.s.DB) {
+			t.Fatalf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	refused("no user recorded", http.StatusConflict)
+	user = 42
+	e.fresh = false
+	refused("an old passkey check", http.StatusForbidden)
+	e.fresh, e.passkey = true, false
+	refused("no passkey session", http.StatusForbidden)
+	e.passkey, e.identity = true, false
+	refused("no identity", http.StatusForbidden)
+	e.identity = true
+	if rec := put(`{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty body: %d", rec.Code)
+	}
+	if rec := put(`{"on":true}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"reviews":true`) || !telegram.ReviewsOn(e.s.DB) {
+		t.Fatalf("on: %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case <-e.alerted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not announced")
+	}
+	if ev := strings.Join(e.eventsOf(t, "telegram"), "|"); !strings.Contains(ev, "reviews from Telegram turned on by owner@example.com") {
+		t.Fatalf("events %s", ev)
+	}
+	e.passkey, e.fresh = false, false
+	if rec := put(`{"on":false}`); rec.Code != 200 || telegram.ReviewsOn(e.s.DB) {
+		t.Fatalf("off: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -567,10 +567,10 @@ func TestBreakerEgressAndBudgetConfig(t *testing.T) {
 	if c.EgressOn() || len(c.Egress.Allow) != 3 || c.Egress.ListenAddr() != DefaultEgressListen {
 		t.Fatalf("egress = %+v on=%v", c.Egress, c.EgressOn())
 	}
-	if !c.Dispatch.AdaptiveCaps || c.Dispatch.ReviewCapUSD != 1 || c.Dispatch.FixRuns != 1 {
+	if !c.Dispatch.AdaptiveCaps || c.Dispatch.ReviewCapUSD != 1 || c.Dispatch.FixRuns != 1 || c.Dispatch.ReviewFixRuns != 1 {
 		t.Fatalf("T-70/T-71 defaults: adaptive caps on, review cap $1, one fix run; got %+v", c.Dispatch)
 	}
-	if c := write("[dispatch]\nadaptive_caps = false\nreview_cap_usd = 0.5\nfix_runs = 0\n"); c.Dispatch.AdaptiveCaps || c.Dispatch.ReviewCapUSD != 0.5 || c.Dispatch.FixRuns != 0 {
+	if c := write("[dispatch]\nadaptive_caps = false\nreview_cap_usd = 0.5\nfix_runs = 0\nreview_fix_runs = 0\n"); c.Dispatch.ReviewFixRuns != 0 || c.Dispatch.AdaptiveCaps || c.Dispatch.ReviewCapUSD != 0.5 || c.Dispatch.FixRuns != 0 {
 		t.Fatalf("adaptive_caps, review_cap_usd and fix_runs are read from the file: %+v", c.Dispatch)
 	}
 	if !c.Dispatch.Lessons {
@@ -597,7 +597,7 @@ func TestBreakerEgressAndBudgetConfig(t *testing.T) {
 	for _, bad := range []string{
 		"[egress]\nlisten = \"0.0.0.0:7422\"\n", "[egress]\nlisten = \"nonsense\"\n", "[egress]\nallow = [\"https://x.y\"]\n",
 		"[dispatch.breaker]\nprobe_min = 10\nprobe_max_min = 5\n", "[dispatch.breaker]\nproject_failures = 0\n", "[dispatch]\nmonthly_usd = -1\n",
-		"[dispatch]\nreview_cap_usd = 0\n", "[dispatch]\nreview_cap_usd = 60\n", "[dispatch]\nfix_runs = 2\n",
+		"[dispatch]\nreview_cap_usd = 0\n", "[dispatch]\nreview_cap_usd = 60\n", "[dispatch]\nfix_runs = 2\n", "[dispatch]\nreview_fix_runs = 2\n",
 	} {
 		p := filepath.Join(dir, "bad.toml")
 		_ = os.WriteFile(p, []byte(bad), 0o600)

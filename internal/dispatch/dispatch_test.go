@@ -283,7 +283,7 @@ func TestTimeoutBlocks(t *testing.T) {
 	}
 	d.Wait()
 	it := f.item(p, "T-1")
-	if it.Status != backlog.Blocked || !strings.HasPrefix(note(it, backlog.KeyBlocked), "timeout after 90 min (run ") {
+	if it.Status != backlog.Blocked || !strings.HasPrefix(note(it, backlog.KeyBlocked), "timeout after 90 min: too big for one run, split it or retry it (run ") {
 		t.Fatalf("item = %v %+v", it.Status, it.Notes)
 	}
 	if r.Specs()[0].Timeout != 90*time.Minute {

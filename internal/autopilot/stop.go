@@ -1,7 +1,9 @@
 package autopilot
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 
 	"baton/internal/events"
 	"baton/internal/settings"
@@ -22,28 +24,34 @@ func Off(db *state.DB) bool {
 // Stop sets the kill switch and pauses the dispatcher. byTelegram marks a pause that Telegram's
 // /resume may undo (when the dispatcher was not paused already: a pause of the owner's stays his).
 func Stop(db *state.DB, who string, byTelegram bool) error {
-	if err := settings.Set(db, settings.KeyAutopilotOff, "true"); err != nil {
-		return err
+	var errs []error
+	set := func(key, value string) bool {
+		err := settings.Set(db, key, value)
+		errs = append(errs, err)
+		return err == nil
 	}
-	if !settings.Bool(db, settings.KeyDispatchPaused, false) {
-		if err := settings.Set(db, settings.KeyDispatchPaused, "true"); err != nil {
-			return err
-		}
-		if byTelegram {
-			if err := settings.Set(db, settings.KeyTelegramPaused, "true"); err != nil {
-				return err
-			}
-		}
+	// every switch is tried, whatever happens to the others
+	done := []string{}
+	if set(settings.KeyAutopilotOff, "true") {
+		done = append(done, "autopilot off")
 	}
-	if !byTelegram {
+	paused := settings.Bool(db, settings.KeyDispatchPaused, false)
+	if paused || set(settings.KeyDispatchPaused, "true") {
+		done = append(done, "dispatcher paused")
+	}
+	switch {
+	case !byTelegram:
 		// a Stop all from the browser makes the pause the owner's own, whoever paused before: Telegram's
 		// /resume must not lift it
-		if err := settings.Set(db, settings.KeyTelegramPaused, "false"); err != nil {
-			return err
-		}
+		set(settings.KeyTelegramPaused, "false")
+	case !paused:
+		set(settings.KeyTelegramPaused, "true")
 	}
-	_ = events.Record(db, "autopilot", "", fmt.Sprintf("STOP ALL by %s: autopilot off, dispatcher paused, running runs cancelled", who))
-	return nil
+	if set(settings.KeyTelegramReviews, "false") {
+		done = append(done, "reviews from Telegram off")
+	}
+	_ = events.Record(db, "autopilot", "", fmt.Sprintf("STOP ALL by %s: %s; running runs are cancelled", who, strings.Join(done, ", ")))
+	return errors.Join(errs...)
 }
 
 // Resume clears the kill switch and the dispatcher pause (passkey session; the caller checks).

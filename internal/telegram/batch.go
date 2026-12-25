@@ -99,7 +99,7 @@ func (i *Informer) batchDue(now time.Time, muted bool) {
 	if !i.on(KindDecision) {
 		b.Lessons = 0
 	}
-	if text := b.text(i.Link); text != "" && !i.deliver(now, text) {
+	if text := b.text(i.Link); text != "" && !i.deliver(now, text, summaryButtons(i.lang())) {
 		return
 	}
 	i.batch = batch{}

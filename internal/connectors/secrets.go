@@ -25,6 +25,7 @@ import (
 
 	"baton/internal/credentials"
 	"baton/internal/events"
+	"baton/internal/settings"
 )
 
 // SecretChange is what setting or removing a secret did: where the value
@@ -77,6 +78,9 @@ func (r *Registry) SetSecret(name, value, who string) (SecretChange, error) {
 		r.alert("Connector secret changed", alertMsg)
 	}
 	r.markUntested(name, k, "secret set; press Test to check it")
+	if k.name == "telegram" {
+		r.telegramChanged(who)
+	}
 	r.audit(fmt.Sprintf("connector %s: secret %s set by %s (stored in %s)", name, k.secret, who, where))
 	return r.change(name, where, false)
 }
@@ -105,8 +109,24 @@ func (r *Registry) RemoveSecret(name, who string) (SecretChange, error) {
 		r.alert("Connector secret removed", fmt.Sprintf("%s: secret %s was removed by %s in the browser.", name, k.secret, who))
 	}
 	r.markUntested(name, k, "secret removed")
+	if k.name == "telegram" {
+		r.telegramChanged(who)
+	}
 	r.audit(fmt.Sprintf("connector %s: secret %s removed by %s (%s)", name, k.secret, who, where))
 	return r.change(name, where, true)
+}
+
+// telegramChanged takes back what the owner allowed the old chat, user or bot: "Reviews from Telegram" goes off
+// and is turned on again with a fresh passkey check.
+func (r *Registry) telegramChanged(who string) {
+	if !settings.Bool(r.DB, settings.KeyTelegramReviews, false) {
+		return
+	}
+	if err := settings.Set(r.DB, settings.KeyTelegramReviews, "false"); err != nil {
+		r.alert("Reviews from Telegram", "The Telegram chat, user or bot changed, but reviews from Telegram could not be turned off: turn them off on the Telegram card.")
+		return
+	}
+	r.audit("reviews from Telegram turned off because the chat, user or bot was changed by " + who)
 }
 
 func (r *Registry) alert(title, body string) {

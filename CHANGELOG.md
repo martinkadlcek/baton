@@ -5,12 +5,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - Notification channels Mattermost and Gotify.
+- Reviews from Telegram: `/review` shows the results that wait for you one by one. With the new switch on the Telegram
+  card (off by default, passkey) you can merge approved ones with a second tap, revert, send work back and retry
+  failed tasks there. The summary has buttons to review and to mute until tomorrow. If your chat was set up with an older
+  version, pick it again on the Telegram card first: the switch needs to know which user may press the buttons.
+- Server role: a result the AI reviewer wants changed goes back to its agent once with the findings, and an approved one
+  that conflicts with its base branch goes back once for a rebase (`[dispatch] review_fix_runs`, 0 turns both off).
 
 ### Changed
 
+- A run that used its whole time limit is blocked as too big for one run instead of being started again unchanged.
 - Fewer messages in Telegram and the other channels: runs ready for review and proposed lessons come as one summary
   (half an hour after the last one, two hours after the first at most), and a plan routine that filed tasks no longer
   sends a message; the daily digest counts those tasks and the ones that need you. Failures and other decisions are still told at once.

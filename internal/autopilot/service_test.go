@@ -203,6 +203,9 @@ func newFixture(t *testing.T, base, profile string) *fixture {
 			err := review.Merge(ctx, d, projectID, itemID)
 			return sha, err
 		},
+		SendBack: func(ctx context.Context, projectID, itemID, feedback string) error {
+			return review.SendBack(ctx, review.Deps{DB: db, Cfg: cfg, Now: func() time.Time { return f.now }, Who: "autopilot"}, projectID, itemID, feedback)
+		},
 		RevertMerge: func(ctx context.Context, projectID, sha, who string) error {
 			return review.Revert(ctx, review.Deps{DB: db, Cfg: cfg, Vault: brain.Vault{}, Now: func() time.Time { return f.now }, Who: who}, projectID, sha)
 		},
@@ -721,6 +724,7 @@ func TestReviewerAnswersThatAreNotApprovals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t, "main", "private")
+			f.svc.SendBack = nil // the round a request for changes gets is in rounds_test.go
 			f.rv.text = tt.text
 			id := f.run(map[string]string{"a.go": "package a\n"})
 			headBefore := git(t, f.proj.Path, "rev-parse", "HEAD")

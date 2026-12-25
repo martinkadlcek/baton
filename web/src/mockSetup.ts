@@ -204,10 +204,13 @@ const TG_LABELS: Record<string, string> = {
 let tgQuietUntil: string | null = null;
 /** T-43: "Tasks from Telegram may start on their own"; off until the owner turns it on from a passkey session. */
 let tgAutostart = false;
+/** T-113: "Reviews from Telegram"; off until the owner turns it on with a fresh passkey check. */
+let tgReviews = false;
 const needPasskey = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("nopasskey") === "1";
 function tgPanel() {
   return {
     autostart: tgAutostart,
+    reviews: tgReviews,
     state: "listening",
     state_at: iso(MIN),
     ignored: 3,
@@ -257,6 +260,12 @@ export function setupRoute(st: SetupMockState, fail: Fail, method: string, p: st
     const hours = Number(b.hours);
     if (!Number.isInteger(hours) || hours < 1 || hours > 72) throw fail(400, 'body must be {"hours": 1-72} or {"off": true}');
     tgQuietUntil = new Date(Date.now() + hours * 3600_000).toISOString();
+    return tgPanel();
+  }
+  if (a === "telegram" && x === "reviews" && method === "PUT") {
+    if (typeof b.on !== "boolean") throw fail(400, 'body must be {"on": true|false}');
+    if (needPasskey && b.on) throw fail(403, "allowing agents to run on the server needs a session signed in with a passkey: sign out and sign in again with your passkey");
+    tgReviews = b.on;
     return tgPanel();
   }
   if (a === "telegram" && x === "autostart" && method === "PUT") {

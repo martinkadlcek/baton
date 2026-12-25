@@ -131,3 +131,30 @@ test("Telegram card: without a passkey session the switch cannot be turned on an
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await expect(tg.getByTestId("telegram-autostart")).toHaveAttribute("data-on", "false");
 });
+
+test("Telegram card: reviews from Telegram are off until turned on, and turn off without a passkey", async ({ page }) => {
+  await page.goto(SETTINGS);
+  const tg = await telegramCard(page);
+  const sw = tg.getByTestId("telegram-reviews");
+  await expect(sw).toHaveAttribute("data-on", "false");
+  await expect(sw).toContainText("Telegram only shows results");
+  await sw.getByRole("button", { name: "Turn on reviews" }).click();
+  const dlg = page.getByRole("dialog", { name: "Merge and send back results from Telegram?" });
+  await expect(dlg).toContainText("at most 20 a day");
+  await expect(dlg).toContainText("#security, #prod, #data or #needs-*");
+  await dlg.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(sw).toHaveAttribute("data-on", "true");
+  await sw.getByTestId("telegram-reviews-off").click();
+  await expect(sw).toHaveAttribute("data-on", "false");
+});
+
+test("Telegram card: reviews cannot be turned on without a passkey session and the dialog says why", async ({ page }) => {
+  await page.goto(SETTINGS_NO_PASSKEY);
+  const tg = await telegramCard(page);
+  await tg.getByRole("button", { name: "Turn on reviews" }).click();
+  const dlg = page.getByRole("dialog", { name: "Merge and send back results from Telegram?" });
+  await dlg.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(dlg.getByRole("alert")).toContainText("signed in with a passkey");
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(tg.getByTestId("telegram-reviews")).toHaveAttribute("data-on", "false");
+});

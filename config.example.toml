@@ -236,6 +236,11 @@
 ## is Blocked.
 # fix_runs = 1
 
+## ReviewFixRuns is how many times (0 or 1) a finished task goes back to its agent without the owner when
+## the AI reviewer asks for changes, and once more when it only conflicts with its base branch.
+## 0 = every such result waits for the owner. Never for #security, #prod, #data and #needs-* tasks.
+# review_fix_runs = 1
+
 ## Lessons: after every finished task run a tool-less run (R-lessons-*, capped by review_cap_usd)
 ## reads it and proposes lessons for the vault and skills for the kit as decisions in Baton's own
 ## backlog; nothing is written before the owner approves. Server role with baton_repo only.

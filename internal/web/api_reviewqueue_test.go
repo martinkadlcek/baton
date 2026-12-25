@@ -15,6 +15,7 @@ import (
 	"baton/internal/dispatch"
 	"baton/internal/events"
 	"baton/internal/projects"
+	"baton/internal/reviewqueue"
 )
 
 func eventsText(t *testing.T, s *Server) string {
@@ -105,13 +106,13 @@ func (f *queueFixture) queue(t *testing.T) queueBody {
 
 func TestReviewQueueMergesOnlyTheApprovedCommit(t *testing.T) {
 	f := newQueueFixture(t)
-	if q := f.queue(t); q.Items[0].AI != aiNotChecked || q.Approved != 0 || q.Items[0].Stale {
+	if q := f.queue(t); q.Items[0].AI != reviewqueue.AINotChecked || q.Approved != 0 || q.Items[0].Stale {
 		t.Fatalf("before any review: %+v", q)
 	}
 	tip := f.tipF()
 	f.approve(t, tip)
 	q := f.queue(t)
-	if it := q.Items[0]; it.AI != aiApproved || it.Tip != tip || q.Approved != 1 || len(it.Findings) != 1 {
+	if it := q.Items[0]; it.AI != reviewqueue.AIApproved || it.Tip != tip || q.Approved != 1 || len(it.Findings) != 1 {
 		t.Fatalf("approved: %+v", q)
 	}
 
@@ -143,7 +144,7 @@ func TestReviewQueueRefusesAMovedBranch(t *testing.T) {
 	}
 	runGit(t, wt, "add", "-A")
 	runGit(t, wt, "commit", "-q", "-m", "late")
-	if q := f.queue(t); q.Items[0].AI != aiOutdated || q.Items[0].Tip != "" {
+	if q := f.queue(t); q.Items[0].AI != reviewqueue.AIOutdated || q.Items[0].Tip != "" {
 		t.Fatalf("moved branch: %+v", q)
 	}
 	rec := do(t, f.h, "POST", "/api/review-queue/merge", `{"items":[{"project_id":"`+f.p.ID+`","item_id":"T-1","tip":"`+tip+`"}]}`)
@@ -414,8 +415,8 @@ func TestReviewQueueMergeOnTheServerNamesOwner(t *testing.T) {
 // Each refusal of the autopilot gets its own state, not "changes asked".
 func TestReviewQueueNamesEachOutcome(t *testing.T) {
 	f := newQueueFixture(t)
-	for outcome, want := range map[string]string{"gate": aiGate, "too_big": aiTooBig, "denied": aiDenied, "risky": aiRisky,
-		"not_approved": aiChanges, "review_failed": aiFailed, "merge_failed": aiOther} {
+	for outcome, want := range map[string]string{"gate": reviewqueue.AIGate, "too_big": reviewqueue.AITooBig, "denied": reviewqueue.AIDenied, "risky": reviewqueue.AIRisky,
+		"not_approved": reviewqueue.AIChanges, "review_failed": reviewqueue.AIFailed, "merge_failed": reviewqueue.AIOther} {
 		if _, err := f.s.DB.Exec(`INSERT OR REPLACE INTO autopilot_reviews (run_id, project_id, item_id, outcome, final, at) VALUES (?, ?, 'T-1', ?, 1, ?)`,
 			f.run.ID, f.p.ID, outcome, f.now.Unix()); err != nil {
 			t.Fatal(err)
@@ -568,21 +569,6 @@ func TestSingleMergeRefusesChangedReasons(t *testing.T) {
 	}
 }
 
-// m2: an unreadable autopilot setting counts as a production line (fail closed).
-func TestProductionLineFailsClosed(t *testing.T) {
-	s, _ := newServer(t)
-	p := queueRepo(t, s, "eta", "")
-	if s.productionLine(context.Background(), p, "main") {
-		t.Fatal("main of a readable project counted as a production line")
-	}
-	if _, err := s.DB.Exec(`DROP TABLE autopilot_projects`); err != nil {
-		t.Fatal(err)
-	}
-	if !s.productionLine(context.Background(), p, "main") {
-		t.Fatal("an unreadable setting was not treated as a production line")
-	}
-}
-
 // A run gated before T-69 has no gated commit: Merge all approved used to offer it and the merge
 // refused it every time. It is left out of the bulk, and a single Merge confirms the commit by name.
 func TestUngatedApprovedRunIsMergedOnlyByNamingItsCommit(t *testing.T) {
@@ -618,5 +604,20 @@ func TestUngatedApprovedRunMergesWhenConfirmed(t *testing.T) {
 	h := s.Handler()
 	if a := postMerge(t, h, mergeBody([]queuedRun{withLook(t, h, run)}, "main")); a.Merged != 1 || itemStatus(t, p, "T-1") != backlog.Done {
 		t.Fatalf("confirmed merge: %+v", a)
+	}
+}
+
+// m2: an unreadable autopilot setting counts as a production line (fail closed).
+func TestProductionLineFailsClosed(t *testing.T) {
+	s, _ := newServer(t)
+	p := queueRepo(t, s, "eta", "")
+	if s.ReviewQueue().ProductionLine(context.Background(), p, "main") {
+		t.Fatal("main of a readable project counted as a production line")
+	}
+	if _, err := s.DB.Exec(`DROP TABLE autopilot_projects`); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ReviewQueue().ProductionLine(context.Background(), p, "main") {
+		t.Fatal("an unreadable setting was not treated as a production line")
 	}
 }

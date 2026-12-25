@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -64,6 +65,10 @@ func (c *Client) call(ctx context.Context, method string, body any, out any) err
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" { // no connection, so nothing was sent
+			return fmt.Errorf("%w: telegram %s: %s", ErrNotDelivered, method, c.scrub(err.Error()))
+		}
 		return fmt.Errorf("telegram %s: %s", method, c.scrub(err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -122,7 +127,7 @@ func (c *Client) Send(ctx context.Context, chat int64, text string, m *Markup) (
 		return 0, errors.New("telegram: empty message")
 	}
 	body := map[string]any{"chat_id": chat, "text": t, "disable_web_page_preview": true}
-	if m != nil && len(m.Rows) > 0 {
+	if m != nil && (len(m.Rows) > 0 || m.ForceReply) {
 		body["reply_markup"] = m
 	}
 	var sent struct {
@@ -145,6 +150,26 @@ func (c *Client) AnswerCallback(ctx context.Context, id, text string) error {
 		body["text"] = text
 	}
 	return c.call(ctx, "answerCallbackQuery", body, nil)
+}
+
+// Edit replaces the text and the keyboard of a message Baton sent (nil removes the keyboard). A message that
+// already reads so is no error.
+func (c *Client) Edit(ctx context.Context, chat, msg int64, text string, m *Markup) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	t := c.text(text)
+	if t == "" {
+		return errors.New("telegram: empty message")
+	}
+	if m == nil {
+		m = &Markup{}
+	}
+	err := c.call(ctx, "editMessageText", map[string]any{"chat_id": chat, "message_id": msg, "text": t, "disable_web_page_preview": true, "reply_markup": m}, nil)
+	var ae *APIError
+	if errors.As(err, &ae) && strings.Contains(ae.Description, "message is not modified") {
+		return nil
+	}
+	return err
 }
 
 // SetMarkup replaces the keyboard of a message (nil removes it).

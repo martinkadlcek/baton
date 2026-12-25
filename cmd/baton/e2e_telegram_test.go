@@ -132,7 +132,7 @@ func TestTelegramEndToEnd(t *testing.T) {
 		t.Fatalf("panel: %d %s", code, body)
 	}
 
-	// The informer announces a run in review once, in its summary.
+	// The informer announces a run in review once, in its summary, which carries buttons and so goes through the bot.
 	inf := x.srv.tgInform
 	inf.Coalesce = time.Second
 	now := time.Now()
@@ -144,10 +144,13 @@ func TestTelegramEndToEnd(t *testing.T) {
 	inf.Tick(now.Add(3 * time.Second))
 	inf.Tick(now.Add(31 * time.Minute))
 	inf.Tick(now.Add(32 * time.Minute))
-	x.sent.mu.Lock()
-	sent := append([]string(nil), x.sent.msgs...)
-	x.sent.mu.Unlock()
+	mu.Lock()
+	sent := append([]string(nil), sends[len(got):]...)
+	mu.Unlock()
 	if len(sent) != 1 || !strings.Contains(sent[0], "1 ready for review: gamma 1") {
 		t.Fatalf("informer sent %q", sent)
+	}
+	if plain := x.sent.all(); len(plain) != 0 {
+		t.Fatalf("the summary was sent a second time without buttons: %q", plain)
 	}
 }

@@ -20,6 +20,9 @@ const (
 	// KeyTelegramAutostart is the switch "Tasks from Telegram may start on their own" (default off):
 	// The owner's authority to run work, given in advance from a passkey session in the browser.
 	KeyTelegramAutostart = "telegram_autostart"
+	// KeyTelegramReviews is the switch "Reviews from Telegram" (default off): the owner's authority to merge
+	// approved results and send work back from Telegram, given from a passkey session. Any stop clears it.
+	KeyTelegramReviews = "telegram_reviews"
 	// KeyTelegramPaused marks a dispatcher pause that Telegram's /pause set: /resume clears a pause
 	// only when this is set, so a pause the owner set in the browser or the CLI stays his.
 	KeyTelegramPaused = "telegram_paused"

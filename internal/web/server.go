@@ -25,6 +25,7 @@ import (
 	"baton/internal/knowledge"
 	"baton/internal/orchestrator"
 	"baton/internal/projects"
+	"baton/internal/reviewqueue"
 	"baton/internal/routines"
 	"baton/internal/satellite"
 	"baton/internal/state"
@@ -94,6 +95,8 @@ type Server struct {
 	// Syncthing's status and the Setup view the connector cards (/healthz
 	// shows none of it: it is unauthenticated). nil = none.
 	Connectors *connectors.Registry
+	// TelegramUser is the user recorded with the Telegram chat (0 = none).
+	TelegramUser func() int64
 	// Identity names the owner for audit events in the server role: his
 	// verified browser identity (false without one). nil there refuses
 	// settings writes.
@@ -147,10 +150,9 @@ type Server struct {
 	graph     *knowledge.GraphCache // the knowledge map's cache, see graphCache
 	graphOnce sync.Once
 
-	probe          runnerProbe
-	protectionMu   sync.Mutex         // one protection recheck at a time
-	queueConflicts queueCache[bool]   // the review queue's merge-conflict answers (T-73)
-	queueEyes      queueCache[string] // what approved diffs touch, per base tip, approved tip and rules
+	probe        runnerProbe
+	protectionMu sync.Mutex         // one protection recheck at a time
+	queueCaches  reviewqueue.Caches // the review queue's answers about immutable commits (T-73)
 }
 
 // AuditStore is the part of internal/audit the API uses.

@@ -67,6 +67,8 @@ type Service struct {
 	// Objection says why the owner's review elsewhere holds a run back from an automatic merge
 	// ("" = nothing does; an error holds it too); nil = there is no such place.
 	Objection func(ctx context.Context, r dispatch.Run) (string, error)
+	// SendBack is review.SendBack (nil = results never go back on their own, see rounds.go).
+	SendBack func(ctx context.Context, projectID, itemID, feedback string) error
 	// RevertMerge is review.Revert with the same sync and push; nil = reverting is not possible here.
 	RevertMerge func(ctx context.Context, projectID, sha, who string) error
 	// Report tells the owner (Telegram) about an auto-merge or a run that needs him; nil = none.
@@ -76,7 +78,8 @@ type Service struct {
 	// Every is the scan interval (0 = 30 s).
 	Every time.Duration
 
-	mu sync.Mutex // one scan at a time
+	mu        sync.Mutex      // one scan at a time
+	conflicts map[string]bool // merge conflicts by base tip and branch tip, see rounds.go
 }
 
 func (s *Service) now() time.Time {
@@ -138,6 +141,9 @@ func (s *Service) Tick(ctx context.Context) {
 		}
 		if prev, ok := GetReview(s.DB, r.ID); ok && prev.Final {
 			// judged for good; a review-only approval is looked at again once auto-merge is on (T-73)
+			if s.anotherRound(ctx, r, prev) {
+				continue
+			}
 			if prev.Outcome != OutcomeApproved || !s.mergeOn(r.ProjectID) {
 				continue
 			}
@@ -306,7 +312,7 @@ func (s *Service) consider(ctx context.Context, r dispatch.Run) {
 			fail(OutcomeNotApproved, true, "the reviewer did not give a valid verdict", []string{oneLine(res.Text, 200)})
 			return
 		case v.Verdict != VerdictApprove:
-			fail(OutcomeNotApproved, true, "the reviewer asked for changes", v.Findings)
+			fail(OutcomeNotApproved, true, detailChanges, v.Findings)
 			return
 		}
 	}
@@ -495,6 +501,9 @@ func (s *Service) record(p projects.Project, r dispatch.Run, rev Review, out Out
 		}
 	}
 	_ = events.Record(s.DB, "autopilot", p.ID, oneLine(text+" (who: autopilot)", 300))
+	if s.anotherRound(context.Background(), r, rev) {
+		return // it is back with its agent: nothing for the owner to do
+	}
 	if s.Report != nil {
 		s.Report(out)
 	}

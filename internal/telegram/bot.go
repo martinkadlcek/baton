@@ -55,6 +55,8 @@ type Bot struct {
 	ResetBreaker func(who string) bool
 	// StopRuns cancels every running run (/stop); nil = nothing to cancel here.
 	StopRuns func(ctx context.Context) (int, error)
+	// Reviews are the review cards (T-113); nil = not available here.
+	Reviews *Reviews
 	// PollSeconds is the long-poll timeout (0 = 50).
 	PollSeconds int
 	// Wait pauses between polls after an error; nil = a context-aware sleep (tests replace it).
@@ -90,7 +92,17 @@ const maxHeavyButtons = 2
 // project's creation, an investigation's start, which waits for the dispatcher).
 func slowButton(data string) bool {
 	action, _, _, ok := parseCB(data)
-	return ok && (action == actRevert || action == actCreate || action == actInvestigate)
+	return ok && (action == actRevert || action == actCreate || action == actInvestigate || (reviewAction(action) && action != actMute))
+}
+
+// slowCommand reports a command that reads git for a while (/review): it must not hold up /stop.
+func slowCommand(text string) bool {
+	f := strings.Fields(strings.ToLower(text))
+	if len(f) == 0 {
+		return false
+	}
+	name, _, _ := strings.Cut(f[0], "@")
+	return name == "/review"
 }
 
 func (b *Bot) now() time.Time {
@@ -294,7 +306,7 @@ func (b *Bot) dispatch(ctx context.Context, cl *Client, acc Access, u Update) {
 		}()
 		return
 	}
-	if acc.Judge(u) == Accept && u.Message != nil && !strings.HasPrefix(strings.TrimSpace(u.Message.Text), "/") {
+	if acc.Judge(u) == Accept && u.Message != nil && (!strings.HasPrefix(strings.TrimSpace(u.Message.Text), "/") || slowCommand(u.Message.Text)) {
 		b.semOnce.Do(func() { b.sem = make(chan struct{}, maxConversations) })
 		select {
 		case b.sem <- struct{}{}:
@@ -366,6 +378,9 @@ func (b *Bot) message(ctx context.Context, cl *Client, m *Message) {
 		return // the one-time word of chat discovery is not a message to Baton
 	}
 	b.audit("message from " + who(m.From.ID) + ": " + snippet(text))
+	if !strings.HasPrefix(text, "/") && b.answer(ctx, cl, m, text) {
+		return // the owner's words for a run he sends back, not a conversation
+	}
 	if strings.HasPrefix(text, "/") {
 		b.command(ctx, cl, m, text)
 		return
@@ -398,14 +413,14 @@ var discoveryWord = regexp.MustCompile(`(?i)^baton-[a-z2-7]{8}$`)
 func helpText(l orchestrator.Lang) string {
 	return l.Tr("Write what you want and I propose where it goes; press File to add it (it waits for Run in the browser unless autostart is on).\n"+
 		"/add <project>: <title> files a task at once\n/run <project> <T-N> starts a Ready task when autopilot covers the project\n"+
-		"/pause stops new starts everywhere, /resume undoes a pause from here and resets the circuit breaker\n/stop is the kill switch: autopilot off, paused, running runs cancelled\n/status shows the work\n/new starts a new conversation\n"+
+		"/pause stops new starts everywhere, /resume undoes a pause from here and resets the circuit breaker\n/stop is the kill switch: autopilot off, paused, running runs cancelled\n/status shows the work\n/review shows the results that wait for you, one by one\n/new starts a new conversation\n"+
 		"/quiet [hours] mutes all but decisions and alerts (default 8 h), /quiet off ends it; /notify shows and switches the notifications\n"+
-		"New projects, decisions and merges are done in the browser. I remember only the recent messages of this chat.",
+		"New projects and decisions are done in the browser; merges too, unless reviews from Telegram are on. I remember only the recent messages of this chat.",
 		"Napiš, co chceš, a navrhnu, kam to patří; tlačítkem Zapsat to přidáš (úkol čeká na Run v prohlížeči, pokud není zapnuté automatické spuštění).\n"+
 			"/add <projekt>: <název> zapíše úkol hned\n/run <projekt> <T-N> spustí úkol ve stavu Ready, pokud projekt pokrývá autopilot\n"+
-			"/pause zastaví nová spuštění všude, /resume zruší pauzu z Telegramu a resetuje jistič\n/stop je nouzový vypínač: autopilot vypnut, pauza, běžící běhy zrušeny\n/status ukáže stav práce\n/new začne novou konverzaci\n"+
+			"/pause zastaví nová spuštění všude, /resume zruší pauzu z Telegramu a resetuje jistič\n/stop je nouzový vypínač: autopilot vypnut, pauza, běžící běhy zrušeny\n/status ukáže stav práce\n/review ukáže po jednom výsledky, které na tebe čekají\n/new začne novou konverzaci\n"+
 			"/quiet [hodiny] ztiší vše kromě rozhodnutí a výstrah (výchozí 8 h), /quiet off ho ukončí; /notify ukáže a přepne upozornění\n"+
-			"Nové projekty, rozhodnutí a sloučení se dělají v prohlížeči. Pamatuji si jen poslední zprávy tohoto chatu.")
+			"Nové projekty a rozhodnutí se dělají v prohlížeči; sloučení také, pokud nejsou zapnuté revize z Telegramu. Pamatuji si jen poslední zprávy tohoto chatu.")
 }
 
 // noteLang remembers the language of the message just received.
@@ -494,6 +509,8 @@ func (b *Bot) command(ctx context.Context, cl *Client, m *Message, text string) 
 			return
 		}
 		say(f.Short(l))
+	case "/review":
+		b.reviewCommand(ctx, cl, m.Chat.ID, l)
 	case "/new":
 		b.Svc.ClearTelegram()
 		say(l.Tr("New conversation started.", "Nová konverzace začala."))
@@ -539,11 +556,8 @@ func (b *Bot) command(ctx context.Context, cl *Client, m *Message, text string) 
 	case "/stop":
 		// The kill switch: authority is taken away at once, so no passkey. Getting it back is the
 		// browser's job (Resume autopilot, passkey).
-		if err := autopilot.Stop(b.DB, who(m.From.ID), true); err != nil {
-			b.log().Warn("telegram: stop", "err", clip(oneLine(err.Error()), 200))
-			say(l.Tr("That did not work; see the Baton logs.", "Nepovedlo se; podívej se do logů Batonu."))
-			break
-		}
+		// A setting that could not be written never keeps the running agents from being cancelled.
+		stopErr := autopilot.Stop(b.DB, who(m.From.ID), true)
 		n := 0
 		if b.StopRuns != nil {
 			var err error
@@ -552,8 +566,14 @@ func (b *Bot) command(ctx context.Context, cl *Client, m *Message, text string) 
 			}
 		}
 		b.audit(fmt.Sprintf("/stop by %s: %d run(s) cancelled", who(m.From.ID), n))
-		say(fmt.Sprintf(l.Tr("Stopped: autopilot is off, nothing starts or merges, %d running run(s) cancelled (their work stays on its branch for review). /resume continues the dispatcher; the autopilot is resumed in the browser with your passkey.",
-			"Zastaveno: autopilot je vypnutý, nic se nespouští ani neslučuje, zrušeno běžících běhů: %d (jejich práce zůstává na větvi k revizi). /resume obnoví dispečera; autopilot se obnoví v prohlížeči přes passkey."), n))
+		if stopErr != nil {
+			b.log().Warn("telegram: stop", "err", clip(oneLine(stopErr.Error()), 200))
+			say(fmt.Sprintf(l.Tr("Stopped only in part: %d running run(s) cancelled, but a switch could not be turned off. Press Stop all in the browser and see the Baton logs.",
+				"Zastaveno jen částečně: zrušeno běžících běhů: %d, ale některý přepínač se nepodařilo vypnout. Stiskni Stop all v prohlížeči a podívej se do logů Batonu."), n))
+			break
+		}
+		say(fmt.Sprintf(l.Tr("Stopped: autopilot and reviews from Telegram are off, nothing starts or merges, %d running run(s) cancelled (their work stays on its branch for review). /resume continues the dispatcher; the autopilot is resumed in the browser with your passkey.",
+			"Zastaveno: autopilot i revize z Telegramu jsou vypnuté, nic se nespouští ani neslučuje, zrušeno běžících běhů: %d (jejich práce zůstává na větvi k revizi). /resume obnoví dispečera; autopilot se obnoví v prohlížeči přes passkey."), n))
 	case "/resume":
 		// /resume also resets the failure circuit breaker (T-56): it is the owner saying the problem is fixed.
 		resetNote := ""
@@ -694,15 +714,22 @@ func filedLine(res orchestrator.Result, ids []string, project string, l orchestr
 	return fmt.Sprintf(l.Tr("Filed %s in %s, held. Press Run in the browser to start it.", "Zapsáno %s v projektu %s, úkol čeká. Spustíš ho tlačítkem Run v prohlížeči."), list, project)
 }
 
+// ErrNotDelivered: Telegram refused the message, or there is no chat to send it to; nothing arrived.
+var ErrNotDelivered = errors.New("telegram: not delivered")
+
 // Announce sends text to the owner's chat with an optional inline keyboard (the autopilot's reports);
 // it is a message of Baton's own, not an answer to an update.
 func (b *Bot) Announce(ctx context.Context, text string, m *Markup) error {
 	l, err := b.Link()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotDelivered, err)
 	}
 	if _, err := b.client(l).Send(ctx, l.Chat, text, m); err != nil {
-		return fmt.Errorf("%s", scrubErr(err, l.Token))
+		var ae *APIError
+		if errors.As(err, &ae) || errors.Is(err, ErrNotDelivered) {
+			return fmt.Errorf("%w: %s", ErrNotDelivered, scrubErr(err, l.Token))
+		}
+		return fmt.Errorf("%s", scrubErr(err, l.Token)) // it may have arrived all the same
 	}
 	return nil
 }

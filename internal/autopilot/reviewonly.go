@@ -133,7 +133,7 @@ func (s *Service) reviewOnly(ctx context.Context, p projects.Project, r dispatch
 			final(OutcomeNotApproved, "the reviewer did not give a valid verdict", []string{oneLine(res.Text, 200)})
 			return
 		case v.Verdict != VerdictApprove:
-			final(OutcomeNotApproved, "the reviewer asked for changes", v.Findings)
+			final(OutcomeNotApproved, detailChanges, v.Findings)
 			return
 		}
 	}

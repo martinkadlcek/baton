@@ -380,7 +380,8 @@ func saveReview(db *state.DB, r Review) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(run_id) DO UPDATE SET outcome = excluded.outcome, final = excluded.final, detail = excluded.detail,
 		  findings = excluded.findings, reviewer_run = excluded.reviewer_run, usd = excluded.usd, merged = excluded.merged, at = excluded.at,
-		  merge_commit = excluded.merge_commit, reviewed_tip = excluded.reviewed_tip, approved_tip = excluded.approved_tip`,
+		  merge_commit = excluded.merge_commit, reviewed_tip = excluded.reviewed_tip, approved_tip = excluded.approved_tip
+		WHERE autopilot_reviews.merged = 0 OR excluded.merged = 1`, // a recorded merge keeps its commit, for Revert
 		r.RunID, r.ProjectID, r.ItemID, r.Outcome, final, r.Detail, string(findings), r.ReviewerRun, r.USD, merged, r.At.Unix(), r.MergeCommit,
 		r.ReviewedTip, r.ApprovedTip)
 	if err != nil {
@@ -392,8 +393,15 @@ func saveReview(db *state.DB, r Review) error {
 // MergedSince counts the project's auto-merges since t.
 func MergedSince(db *state.DB, projectID string, t time.Time) int {
 	var n int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM autopilot_reviews WHERE project_id = ? AND merged = 1 AND at >= ?`, projectID, t.Unix()).Scan(&n)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM autopilot_reviews WHERE project_id = ? AND merged = 1 AND outcome = 'merged' AND at >= ?`, projectID, t.Unix()).Scan(&n)
 	return n
+}
+
+// SetMergeCommit records the merge commit of a run the owner merged at its approved commit from Telegram, so
+// Revert finds it. The outcome stays approved: it is not the autopilot's merge and not in its daily cap.
+func SetMergeCommit(db *state.DB, runID, sha string) error {
+	_, err := db.Exec(`UPDATE autopilot_reviews SET merged = 1, merge_commit = ? WHERE run_id = ? AND outcome = ? AND merged = 0`, sha, runID, OutcomeApproved)
+	return err
 }
 
 // ReviewByID returns the judgement with row id id, ok false when there is none.

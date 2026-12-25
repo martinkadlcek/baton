@@ -42,7 +42,7 @@ without having to trust what an agent says about its own work.
 | Checks before a task counts as done | Run by Baton, on the agent's commits | "`passed` is what the worker reported, not an independent check" [2] | Required GitHub checks can block a card; no local gate documented [7] |
 | Spending cap that stops work | Per run, project, day and month | Shows the providers' own figures; no cap of its own documented [5] | Iteration limits; no daily or per-task money cap documented [7][9] |
 | Isolation by default | Server: separate user and a host allowlist. **On your own computer: none** | Off by default; when on, containers without network [10] | Local commands by default; container backends available [8] |
-| Messaging channels | Telegram | 20+ [1] | 20+ [6] |
+| Messaging channels | Telegram both ways; Discord, Slack, Mattermost, ntfy, Gotify, Matrix and webhooks to send only | 20+ [1] | 20+ [6] |
 | Voice | No | Yes [1] | Yes [6] |
 | Skills and plugins | A small set of rules and skills | ClawHub, a public registry [11] | Skills it writes and improves itself [6] |
 | Learns by itself | Weekly proposals you approve | - | Yes, its main idea [6] |

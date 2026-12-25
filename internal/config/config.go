@@ -79,6 +79,10 @@ type Dispatch struct {
 	// FixRuns is how many automatic fix runs (0 or 1) a run whose gates failed gets before its item
 	// is Blocked (T-70).
 	FixRuns int `toml:"fix_runs"`
+	// ReviewFixRuns is how many times (0 or 1) a finished task goes back to its agent without the owner when
+	// the AI reviewer asks for changes, and once more when it only conflicts with its base branch.
+	// 0 = every such result waits for the owner. Never for #security, #prod, #data and #needs-* tasks.
+	ReviewFixRuns int `toml:"review_fix_runs"`
 	// Lessons: after every finished task run a tool-less run (R-lessons-*, capped by review_cap_usd)
 	// reads it and proposes lessons for the vault and skills for the kit as decisions in Baton's own
 	// backlog; nothing is written before the owner approves (T-78). Server role with baton_repo only.
@@ -865,6 +869,9 @@ func Validate(c Config) error {
 	if r := c.Dispatch.ReviewCapUSD; !(r >= 0.01 && r <= 50) {
 		return fmt.Errorf("dispatch.review_cap_usd %v: want at least 0.01 and at most 50", r)
 	}
+	if f := c.Dispatch.ReviewFixRuns; f < 0 || f > 1 {
+		return fmt.Errorf("dispatch.review_fix_runs %d: want 0 (off) or 1", f)
+	}
 	if f := c.Dispatch.FixRuns; f < 0 || f > 1 {
 		return fmt.Errorf("dispatch.fix_runs %d: want 0 (off) or 1", f)
 	}
@@ -1035,6 +1042,7 @@ func DefaultDispatch() Dispatch {
 		AdaptiveCaps:       true,
 		ReviewCapUSD:       1,
 		FixRuns:            1,
+		ReviewFixRuns:      1,
 		Lessons:            true,
 	}
 }
@@ -1293,6 +1301,9 @@ func mergeDispatch(d *Dispatch, f Dispatch, md toml.MetaData) {
 	}
 	if md.IsDefined("dispatch", "review_cap_usd") {
 		d.ReviewCapUSD = f.ReviewCapUSD
+	}
+	if md.IsDefined("dispatch", "review_fix_runs") {
+		d.ReviewFixRuns = f.ReviewFixRuns
 	}
 	if md.IsDefined("dispatch", "fix_runs") {
 		d.FixRuns = f.FixRuns

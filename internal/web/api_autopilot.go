@@ -549,16 +549,18 @@ func (s *Server) autopilotStop(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errNotOwner)
 		return
 	}
-	if err := autopilot.Stop(s.DB, who, false); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
+	// A setting that could not be written never keeps the running agents from being cancelled.
+	stopErr := autopilot.Stop(s.DB, who, false)
 	n := 0
 	if s.Dispatcher != nil {
 		var err error
 		if n, err = s.Dispatcher.StopAll(context.WithoutCancel(r.Context())); err != nil {
 			s.warn("autopilot stop: cancel runs", err)
 		}
+	}
+	if stopErr != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("%d running run(s) cancelled, but not every switch was turned off: %w", n, stopErr))
+		return
 	}
 	s.alertAsync("Baton: STOP ALL", fmt.Sprintf("Baton: Stop all was pressed by %s: autopilot is off, the dispatcher is paused, %d running run(s) cancelled. Resume needs your passkey in the browser.", who, n))
 	writeJSON(w, map[string]any{"ok": true, "cancelled": n})

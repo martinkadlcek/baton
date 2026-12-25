@@ -16,6 +16,8 @@ type Message struct {
 	From      *User  `json:"from"`
 	Chat      Chat   `json:"chat"`
 	Text      string `json:"text"`
+	// ReplyTo is the message this one answers.
+	ReplyTo *Message `json:"reply_to_message,omitempty"`
 	// ReplyMarkup is the message's inline keyboard (on a button press: the keyboard pressed).
 	ReplyMarkup *Markup `json:"reply_markup,omitempty"`
 	// ForwardOrigin is set on a forwarded message (ForwardDate on older API versions): its text was
@@ -47,13 +49,16 @@ type Callback struct {
 	Data    string   `json:"data"`
 }
 
-// Button is one inline keyboard button; Data is at most 64 bytes.
+// Button is one inline keyboard button: Data (at most 64 bytes) comes back on a press, URL opens a page.
 type Button struct {
 	Text string `json:"text"`
-	Data string `json:"callback_data"`
+	Data string `json:"callback_data,omitempty"`
+	URL  string `json:"url,omitempty"`
 }
 
 // Markup is an inline keyboard, one slice per row.
 type Markup struct {
 	Rows [][]Button `json:"inline_keyboard"`
+	// ForceReply asks for an answer to the message instead (no keyboard).
+	ForceReply bool `json:"-"`
 }
