@@ -158,7 +158,9 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck deploy/*.sh deploy/syncthing/*.sh install.sh scripts/build-release.sh
+        run: shellcheck deploy/*.sh deploy/syncthing/*.sh install.sh scripts/build-release.sh makefile_test.sh
+      - name: Makefile test (stub npm)
+        run: bash makefile_test.sh
       - name: deploy tests (fakes only, no VM)
         run: bash deploy/deploy_test.sh
 
