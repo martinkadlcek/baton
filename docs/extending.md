@@ -3,7 +3,7 @@
 Both are one adapter plus a few table entries. Open an issue first so nobody does the same work twice.
 
 Tools for agents need no change to Baton: write or reuse an MCP server, see [plugins.md](plugins.md).
-Neither does something that proposes tasks (a trigger) or carries notifications somewhere new (a channel): both can be
+Neither does a guide for agents (a skill) or a routine template, nor something that proposes tasks (a trigger) or carries notifications somewhere new (a channel): both can be
 plugins, with working examples in [examples/plugins](../examples/plugins).
 
 ## A notification channel
@@ -22,7 +22,7 @@ agreed issue.
 4. `web/src/mockSetup.ts`: the same card for the mock UI.
 5. Tests: a case in `internal/notify/channels_test.go` (what is sent) and in `internal/connectors/channels_test.go`
    (addresses that must be refused); the name in `web/tests/setup.spec.ts`.
-6. `README.md` ("Other notification channels") and `CHANGELOG.md`.
+6. `docs/server.md` ("Other notification channels") and `CHANGELOG.md`.
 
 ## An engine
 

@@ -149,6 +149,25 @@ function RoutineForm({
   return (
     <form className="card rtn-form" onSubmit={(e) => void submit(e)} aria-label={editing ? "Edit routine" : "New routine"} data-testid="routine-form">
       <h2>{editing ? `Edit ${editing.name}` : "New routine"}</h2>
+      {!editing && view.templates.length > 0 && (
+        <Field label="Start from" hint="A plugin's template fills the form. Read it and change what you like; nothing is saved yet.">
+          <select
+            className="field"
+            defaultValue=""
+            onChange={(e) => {
+              const t = view.templates[Number(e.target.value)];
+              setF((p) => ({ ...(e.target.value !== "" && t ? { ...blank(), ...t.input, ready_target: t.input.ready_target || 3, max_new: t.input.max_new || 2 } : blank()), project_id: p.project_id }));
+            }}
+          >
+            <option value="">An empty form</option>
+            {view.templates.map((t, i) => (
+              <option key={`${t.plugin}/${t.input.name}`} value={i}>
+                {t.input.name} ({t.plugin})
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <div className="rtn-grid">
         <Field label="Name">
           <input className="field" value={f.name} maxLength={80} required onChange={(e) => set("name", e.target.value)} />

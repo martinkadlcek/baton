@@ -132,17 +132,23 @@ func (m *Manager) file(id int64) string {
 
 // Install files a fetched plugin. It starts nothing and allows nothing.
 func (m *Manager) Install(pkg Package, who string) (Plugin, error) {
+	skills, err := readSkills(pkg.Manifest, pkg.Files)
+	if err != nil {
+		return Plugin{}, err
+	}
 	p, err := m.Store.Reserve(pkg.Source, pkg.Manifest, who)
 	if err != nil {
 		return Plugin{}, err
 	}
 	if pkg.Source.Kind == KindGit {
 		if err := os.WriteFile(m.file(p.ID), pkg.Files, 0o600); err != nil {
-			_ = m.Store.Remove(p.ID, who)
-			return Plugin{}, fmt.Errorf("store the plugin: %w", err)
+			return Plugin{}, errors.Join(fmt.Errorf("store the plugin: %w", err), m.Remove(p.ID, who))
 		}
 	}
-	return p, nil
+	if err := m.installSkills(p.ID, skills); err != nil {
+		return Plugin{}, errors.Join(err, m.Remove(p.ID, who))
+	}
+	return m.Store.Get(p.ID)
 }
 
 // Remove ends a plugin and deletes it with its files and keys.
@@ -166,8 +172,10 @@ func (m *Manager) Remove(id int64, who string) error {
 			}
 		}
 	}
-	if err := os.Remove(m.file(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		errs = append(errs, err)
+	for _, f := range []string{m.file(id), m.skillsFile(id)} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -224,7 +232,7 @@ func (m *Manager) Check(ctx context.Context, id int64) (Plugin, error) {
 	if err != nil {
 		return Plugin{}, err
 	}
-	if _, err := m.Store.SetTools(id, tools); err != nil {
+	if _, err := m.Store.SetTools(id, p.withSkills(tools)); err != nil {
 		return Plugin{}, err
 	}
 	return m.Store.Get(id)
@@ -411,6 +419,9 @@ func listTools(ctx context.Context, cs *mcp.ClientSession) ([]Tool, error) {
 			if err != nil {
 				return nil, fmt.Errorf("tool %q: input schema: %w", t.Name, err)
 			}
+			if (Tool{Name: t.Name}).IsSkill() {
+				return nil, fmt.Errorf("%w: a tool may not be named %q", errBadTools, clipRunes(t.Name, 100))
+			}
 			out = append(out, Tool{Name: t.Name, Description: strings.ToValidUTF8(t.Description, "?"), Schema: string(schema),
 				ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint})
 			if len(out) > MaxTools {
@@ -491,8 +502,13 @@ func (m *Manager) use(ctx context.Context, p Plugin) (*session, error) {
 
 // compare stops a plugin that offers something else than the owner approved.
 func (m *Manager) compare(p Plugin, tools []Tool) error {
+	tools = p.withSkills(tools)
 	if Digest(p.Source, p.Manifest, tools) == p.ApprovedDigest {
 		return nil
+	}
+	if err := checkTools(tools); err != nil { // together with the skills
+		m.stopBad(p, fmt.Errorf("%w: %w", errBadTools, err))
+		return ErrNotAllowed
 	}
 	lapsed, err := m.Store.SetTools(p.ID, tools)
 	if err != nil {
@@ -676,6 +692,12 @@ func (m *Manager) Call(ctx context.Context, projectID, agentName string, args js
 	p, tool, err := m.find(projectID, agentName)
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(tool, skillPrefix) {
+		if still != nil && !still() {
+			return "", ErrNotAllowed
+		}
+		return m.readSkill(p, tool, args)
 	}
 	limit := m.CallTimeout
 	if limit <= 0 {

@@ -1542,7 +1542,7 @@ export interface TelegramPanel {
 /* ---------- /api/plugins (T-114): tools other people wrote, given to agents piece by piece ---------- */
 
 export type PluginKind = "url" | "npm" | "pypi" | "git";
-export type PluginState = "keys" | "settings" | "check" | "approve" | "changed" | "broken" | "off" | "on";
+export type PluginState = "keys" | "settings" | "check" | "approve" | "changed" | "broken" | "off" | "on" | "ready";
 
 export interface PluginTool {
   name: string;
@@ -1554,6 +1554,8 @@ export interface PluginTool {
   allowed: boolean;
   /** new or different since the last approval */
   new: boolean;
+  /** the name of a skill: text agents read, no program */
+  skill?: string;
 }
 
 export interface PluginView {
@@ -1577,6 +1579,8 @@ export interface PluginView {
   channel?: { command: string[]; allowed: boolean; last_at?: string; error?: string };
   /** proposes tasks on a schedule; runs are the last ones by project id */
   trigger?: { command: string[]; every: string; allowed: boolean; per_day: number; runs: Record<string, { at?: string; error?: string }> };
+  /** names of its routine templates */
+  routines: string[];
   digest: string;
   state: PluginState;
   problem?: string;
@@ -1590,10 +1594,28 @@ export interface PluginsView {
   /** the server has the slots that packages and repositories run in */
   programs: boolean;
   calls_per_run: number;
+  /** the public list built into this Baton */
+  list: PluginListed[];
+}
+
+/** An entry of the public list: what Add would take, plus what it says it is. */
+export interface PluginListed extends PluginInstall {
+  name: string;
+  description: string;
+  offers: string[];
+}
+
+export interface PluginSkill {
+  name: string;
+  description: string;
+  files: Record<string, string>;
+  /** files agents do not get */
+  left_out?: string[];
 }
 
 export interface PluginInstall {
   kind: PluginKind;
+  description?: string;
   ref: string;
   version?: string;
   name?: string;
@@ -1797,6 +1819,8 @@ export interface RoutinesView {
   projects: { id: string; name: string; quiet?: boolean; held?: boolean }[];
   /** the server role: creating, changing, pausing and deleting need a session signed in with a passkey */
   passkey_needed: boolean;
+  /** from plugins: they fill the form of a new routine */
+  templates: { plugin: string; input: RoutineInput }[];
 }
 
 export interface SSHKeyInfo {
@@ -2288,6 +2312,7 @@ export const api = {
   setPluginSetting: (id: number, name: string, project: string, value: string) => request<PluginsView>("PUT", `/api/plugins/${id}/settings/${enc(name)}`, { project, value }),
   tryPluginChannel: (id: number) => request<{ titles: string[] }>("POST", `/api/plugins/${id}/try`, { part: "channel" }),
   tryPluginTrigger: (id: number, project: string) => request<{ titles: string[] }>("POST", `/api/plugins/${id}/try`, { part: "trigger", project }),
+  pluginSkills: (id: number) => request<{ skills: PluginSkill[] }>("GET", `/api/plugins/${id}/skills`),
   pluginOn: (id: number, on: boolean) => request<PluginsView>("POST", `/api/plugins/${id}/on`, { on }),
   pluginProject: (id: number, project: string, allowed: boolean) => request<PluginsView>("POST", `/api/plugins/${id}/projects`, { project, allowed }),
   /** T-51, server role (404 elsewhere, so null) */

@@ -179,7 +179,7 @@ func TestPluginRefusals(t *testing.T) {
 		}
 	}
 	// without the slots a program cannot be installed
-	e.call(t, "POST", "/api/plugins", `{"kind":"npm","ref":"x","version":"1.0.0","name":"a"}`, 409)
+	e.call(t, "POST", "/api/plugins", `{"kind":"npm","ref":"x","version":"1.0.0","name":"ab"}`, 409)
 	e.call(t, "POST", "/api/plugins", farPlugin, 200)
 	// a work project is neither listed nor accepted
 	if _, err := e.s.DB.Exec(`UPDATE projects SET profile = ? WHERE id = ?`, e.s.Cfg.WorkProfileName, e.yonder); err != nil {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"baton/internal/config"
 	"baton/internal/events"
+	"baton/internal/plugins"
 	"baton/internal/projects"
 	"baton/internal/routines"
 	"baton/internal/satellite"
@@ -203,7 +205,37 @@ func (s *Server) routinesList(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, map[string]any{"routines": out, "projects": opts, "passkey_needed": s.Cfg.Role == config.RoleServer})
+	writeJSON(w, map[string]any{"routines": out, "projects": opts, "passkey_needed": s.Cfg.Role == config.RoleServer, "templates": s.routineTemplates()})
+}
+
+// routineTemplateJSON fills the form of a new routine. It is a plugin's text (T-114): the owner reads it there,
+// picks the project and saves, with every check a routine typed by hand has.
+type routineTemplateJSON struct {
+	Plugin string         `json:"plugin"`
+	Input  routines.Input `json:"input"`
+}
+
+func (s *Server) routineTemplates() []routineTemplateJSON {
+	out := []routineTemplateJSON{}
+	if s.Plugins == nil {
+		return out
+	}
+	ps, err := s.Plugins.Store.List()
+	if err != nil {
+		slog.Warn("routine templates", "err", err)
+		return out
+	}
+	for _, p := range ps {
+		for _, t := range p.Manifest.Routines {
+			out = append(out, routineTemplateJSON{Plugin: p.Manifest.Name, Input: templateInput(t)})
+		}
+	}
+	return out
+}
+
+func templateInput(t plugins.RoutineTemplate) routines.Input {
+	return routines.Input{Name: t.Name, Kind: t.Kind, Schedule: routines.Schedule{Kind: t.Repeat, Time: t.Time, Weekday: t.Weekday}, Size: t.Size,
+		Instructions: strings.TrimSpace(t.Instructions), ReadyTarget: t.ReadyTarget, MaxNew: t.MaxNew, MaxSize: "m"}
 }
 
 func routineID(w http.ResponseWriter, r *http.Request) (int64, bool) {

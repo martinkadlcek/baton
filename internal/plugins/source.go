@@ -120,7 +120,7 @@ func Wrap(src Source, m Manifest) (Package, error) {
 	if err := src.Validate(); err != nil {
 		return Package{}, err
 	}
-	m.Channels, m.Triggers, m.Settings = nil, nil, nil // those need a manifest of their own
+	m.Channels, m.Triggers, m.Settings, m.Skills, m.Routines = nil, nil, nil, nil, nil // those need a manifest of their own
 	switch src.Kind {
 	case KindURL:
 		host, err := checkURL(src.Ref)
@@ -288,7 +288,7 @@ func fetchGit(ctx context.Context, dir string, src Source, proxyURL string) (Pac
 	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	var manifest []byte
+	heads := map[string][]byte{} // the manifest, or a lone skill
 	total, n := int64(0), 0
 	for _, e := range strings.Split(strings.TrimSuffix(string(list), "\x00"), "\x00") {
 		meta, name, ok := strings.Cut(e, "\t")
@@ -316,8 +316,8 @@ func fetchGit(ctx context.Context, dir string, src Source, proxyURL string) (Pac
 		if err != nil {
 			return Package{}, err
 		}
-		if name == ManifestFile {
-			manifest = blob
+		if name == ManifestFile || name == SkillFile {
+			heads[name] = blob
 		}
 		mode := int64(0o644)
 		if f[0] == "100755" {
@@ -333,17 +333,11 @@ func fetchGit(ctx context.Context, dir string, src Source, proxyURL string) (Pac
 	if err := tw.Close(); err != nil {
 		return Package{}, err
 	}
-	if manifest == nil {
-		if src.Path != "" {
-			return Package{}, fmt.Errorf("there is no %s in the folder %s of that commit", ManifestFile, src.Path)
-		}
-		return Package{}, fmt.Errorf("there is no %s at the top of that commit", ManifestFile)
+	where := "at the top of that commit"
+	if src.Path != "" {
+		where = "in the folder " + src.Path + " of that commit"
 	}
-	m, err := ParseManifest(manifest)
-	if err != nil {
-		return Package{}, err
-	}
-	return Package{Source: src, Manifest: m, Files: buf.Bytes()}, nil
+	return finish(src, heads, buf.Bytes(), where)
 }
 
 // checkPath accepts a relative path below the plugin's folder.

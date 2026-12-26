@@ -1225,7 +1225,7 @@ function nextMonday7(): string {
 function systemStatus(): SystemStatus {
   const ds = dispatchStatus();
   return {
-    serve: { started: at(3 * HOUR + 12 * MIN), version: "0.2.0" },
+    serve: { started: at(3 * HOUR + 12 * MIN), version: "0.4.0" },
     scan: { last: iso(4 * MIN) },
     ingest: { last: iso(1 * SEC), ok: true },
     hooks: { installed: true, last_event: iso(3 * SEC) },

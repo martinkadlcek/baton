@@ -56,6 +56,9 @@ func Digest(src Source, m Manifest, tools []Tool) string {
 	if len(m.Channels)+len(m.Triggers)+len(m.Settings) > 0 { // only then: approvals from before these parts stay valid
 		all = append(all, m.Channels, m.Triggers, m.Settings)
 	}
+	if len(m.Skills)+len(m.Routines) > 0 {
+		all = append(all, "texts", m.Skills, m.Routines)
+	}
 	b, _ := json.Marshal(all)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -68,6 +71,9 @@ var notAgentName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 // tools never share one.
 func AgentToolName(plugin, tool string) string {
 	full := agentNamePrefix + plugin + "_" + tool
+	if n := (Tool{Name: tool}).SkillName(); n != "" {
+		full = skillAgentPrefix + plugin + "_" + n
+	}
 	name := notAgentName.ReplaceAllString(full, "_")
 	// a dash and an underscore could still build the same name from another plugin: names of plugins have no
 	// underscore, so p_<plugin>_ is unambiguous

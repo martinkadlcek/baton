@@ -1,6 +1,6 @@
 // In-memory mock of /api/plugins (T-114). `?stepup=1` and `?nopasskey=1` act as in mockAutopilot.ts;
 // `?noslots=1` plays a server without the plugin slots.
-import type { PluginInstall, PluginsView, PluginView } from "./api";
+import type { PluginInstall, PluginSkill, PluginsView, PluginView } from "./api";
 import { passkeyCheck } from "./mockAutopilot";
 
 class PluginMockError extends Error {
@@ -22,17 +22,21 @@ const view: PluginsView = {
     { id: "p-baton", name: "baton" },
     { id: "p-kb", name: "knowledge-base" },
   ],
+  list: [
+    { name: "github-issues", description: "Proposes a held task for every new open issue of a GitHub repository", offers: ["tasks"], kind: "git", ref: "https://github.com/example/plugins.git", version: "0123456789abcdef0123456789abcdef01234567", path: "github-issues" },
+    { name: "weather-list", description: "Forecasts for any place", offers: ["tools"], kind: "pypi", ref: "weather-mcp", version: "1.2.0" },
+  ],
   plugins: [
     {
       id: 1, name: "library-docs", description: "Up-to-date documentation of libraries.", kind: "url", ref: "https://docs.example.com/mcp", version: "", command: [],
-      hosts: ["docs.example.com"], keys: [{ name: "DOCS_TOKEN", set: true }], settings: [], digest: "d1", state: "on", projects: ["p-baton"], approved_by: "owner@example.com", approved_at: new Date(Date.now() - 86_400_000).toISOString(),
+      hosts: ["docs.example.com"], keys: [{ name: "DOCS_TOKEN", set: true }], settings: [], routines: [], digest: "d1", state: "on", projects: ["p-baton"], approved_by: "owner@example.com", approved_at: new Date(Date.now() - 86_400_000).toISOString(),
       tools: [
         { name: "search", agent_name: "p_library-docs_search", description: "Finds a library by name.", schema: object, read_only: true, allowed: true, new: false },
         { name: "suggest_edit", agent_name: "p_library-docs_suggest_edit", description: "Sends the authors a correction.", schema: object, read_only: false, allowed: false, new: false },
       ],
     },
     {
-      id: 2, name: "tickets", description: "", kind: "npm", ref: "@example/tickets-mcp", version: "2.1.0", command: ["@example/tickets-mcp"], hosts: ["tickets.example.com"], keys: [], settings: [], digest: "d2", state: "changed",
+      id: 2, name: "tickets", description: "", kind: "npm", ref: "@example/tickets-mcp", version: "2.1.0", command: ["@example/tickets-mcp"], hosts: ["tickets.example.com"], keys: [], settings: [], routines: [], digest: "d2", state: "changed",
       projects: [], approved_by: "owner@example.com", approved_at: new Date(Date.now() - 5 * 86_400_000).toISOString(),
       tools: [
         { name: "list", agent_name: "p_tickets_list", description: "Lists tickets.", schema: object, read_only: true, allowed: true, new: false },
@@ -41,14 +45,19 @@ const view: PluginsView = {
     },
     {
       id: 3, name: "github-issues", description: "Proposes a held task for every new open issue of a GitHub repository", kind: "git", ref: "https://github.com/example/plugins.git", version: "0123456789abcdef0123456789abcdef01234567",
-      path: "github-issues", command: [], hosts: ["api.github.com"], keys: [{ name: "GITHUB_TOKEN", set: true }], tools: [], projects: [], digest: "d3", state: "approve",
+      path: "github-issues", command: [], hosts: ["api.github.com"], keys: [{ name: "GITHUB_TOKEN", set: true }], tools: [], projects: [], routines: [], digest: "d3", state: "approve",
       settings: [{ name: "REPO", description: "The repository to watch, as owner/name", per_project: true, values: {} }],
       trigger: { command: ["python3", "new-issues"], every: "15m", allowed: false, per_day: 10, runs: {} },
     },
     {
       id: 4, name: "pushover", description: "Sends Baton's notifications to your phone", kind: "git", ref: "https://github.com/example/plugins.git", version: "0123456789abcdef0123456789abcdef01234567", path: "pushover",
-      command: [], hosts: ["api.pushover.net"], keys: [{ name: "PUSHOVER_TOKEN", set: true }], settings: [], tools: [], projects: [], digest: "d4", state: "on", approved_by: "owner@example.com",
+      command: [], hosts: ["api.pushover.net"], keys: [{ name: "PUSHOVER_TOKEN", set: true }], settings: [], tools: [], projects: [], routines: [], digest: "d4", state: "on", approved_by: "owner@example.com",
       approved_at: new Date(Date.now() - 86_400_000).toISOString(), channel: { command: ["python3", "send"], allowed: true, last_at: new Date(Date.now() - 3_600_000).toISOString() },
+    },
+    {
+      id: 5, name: "housekeeping", description: "A guide for careful upgrades and a weekly report", kind: "git", ref: "https://github.com/example/plugins.git", version: "0123456789abcdef0123456789abcdef01234567", path: "housekeeping",
+      command: [], hosts: [], keys: [], settings: [], projects: [], digest: "d5", state: "approve", routines: ["Outdated dependencies"],
+      tools: [{ name: "skill:careful-upgrades", skill: "careful-upgrades", agent_name: "p__housekeeping_careful-upgrades", description: "Use before changing the version of a dependency.", schema: "{}", read_only: true, allowed: false, new: true }],
     },
   ],
 };
@@ -59,9 +68,11 @@ const give = () => {
   if (!fresh) throw new PluginMockError(403, "step-up: confirm with your passkey again (a passkey check within the last 5 minutes is needed)");
 };
 
-export function pluginsRoute(method: string, p: string[], b: Record<string, unknown>): PluginsView | { titles: string[] } {
+export function pluginsRoute(method: string, p: string[], b: Record<string, unknown>): PluginsView | { titles: string[] } | { skills: PluginSkill[] } {
   if (!server) throw new PluginMockError(404, "not found");
   const [, , id, what, key] = p;
+  if (method === "GET" && what === "skills")
+    return { skills: [{ name: "careful-upgrades", description: "Use before changing the version of a dependency.", files: { "SKILL.md": "# Careful upgrades\n\nOne dependency at a time.", "checklist.md": "- Read the changelog" }, left_out: ["logo.png"] }] };
   if (method === "GET") return view;
   if (method === "POST" && !id) {
     give();
@@ -71,7 +82,7 @@ export function pluginsRoute(method: string, p: string[], b: Record<string, unkn
     const keys = (x.keys ?? []).map((k) => ({ name: k, set: false }));
     view.plugins.push({
       id: Math.max(0, ...view.plugins.map((v) => v.id)) + 1, name, description: "", kind: x.kind, ref: x.ref, version: x.version ?? "", command: x.kind === "url" ? [] : [x.ref, ...(x.args ?? [])],
-      path: x.path, settings: [], hosts: x.kind === "url" ? [new URL(x.ref).hostname] : (x.hosts ?? []), keys, digest: "", state: keys.length ? "keys" : "check", projects: [], tools: [],
+      path: x.path, settings: [], routines: [], hosts: x.kind === "url" ? [new URL(x.ref).hostname] : (x.hosts ?? []), keys, digest: "", state: keys.length ? "keys" : "check", projects: [], tools: [],
     });
     return view;
   }

@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"baton/internal/backlog"
 	"baton/internal/plugins"
 	"baton/internal/projects"
+	pluginlist "baton/plugins"
 )
 
 // The Plugins page (T-114, server role). Whatever gives a plugin something (installing it, a key, starting it,
@@ -25,6 +28,7 @@ func (s *Server) registerPlugins(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/plugins/{id}/settings/{name}", s.pluginSetting)
 	mux.HandleFunc("POST /api/plugins/{id}/check", s.pluginCheck)
 	mux.HandleFunc("POST /api/plugins/{id}/try", s.pluginTry)
+	mux.HandleFunc("GET /api/plugins/{id}/skills", s.pluginSkills)
 	mux.HandleFunc("POST /api/plugins/{id}/approve", s.pluginApprove)
 	mux.HandleFunc("POST /api/plugins/{id}/on", s.pluginOn)
 	mux.HandleFunc("POST /api/plugins/{id}/projects", s.pluginProject)
@@ -37,7 +41,8 @@ type pluginToolJSON struct {
 	Schema      string `json:"schema"`
 	ReadOnly    bool   `json:"read_only"` // the plugin's own claim
 	Allowed     bool   `json:"allowed"`
-	New         bool   `json:"new"` // new or different since the owner last approved
+	New         bool   `json:"new"`             // new or different since the owner last approved
+	Skill       string `json:"skill,omitempty"` // the name of a skill: text, no program
 }
 
 type pluginKeyJSON struct {
@@ -91,8 +96,10 @@ type pluginJSON struct {
 	Settings    []pluginSettingJSON `json:"settings"`
 	Channel     *pluginChannelJSON  `json:"channel,omitempty"`
 	Trigger     *pluginTriggerJSON  `json:"trigger,omitempty"`
-	Digest      string              `json:"digest"`
-	// State: keys (one is missing), settings (one is missing), check (never started), approve (nothing approved yet), changed (it offers
+	// Routines are the names of its routine templates.
+	Routines []string `json:"routines"`
+	Digest   string   `json:"digest"`
+	// State: ready (only routine templates: nothing to approve), keys (one is missing), settings (one is missing), check (never started), approve (nothing approved yet), changed (it offers
 	// something else than approved), broken (Baton could not take its tools), off, on.
 	State      string  `json:"state"`
 	Problem    string  `json:"problem,omitempty"`
@@ -107,7 +114,10 @@ func (s *Server) pluginView(p plugins.Plugin) pluginJSON {
 	if p.HasMCP() {
 		j.Command = append(j.Command, p.Manifest.MCP[0].Command...)
 	}
-	j.Settings = []pluginSettingJSON{}
+	j.Settings, j.Routines = []pluginSettingJSON{}, []string{}
+	for _, r := range p.Manifest.Routines {
+		j.Routines = append(j.Routines, r.Name)
+	}
 	for _, x := range p.Manifest.Settings {
 		v := map[string]string{}
 		for project, vals := range p.Settings {
@@ -132,17 +142,21 @@ func (s *Server) pluginView(p plugins.Plugin) pluginJSON {
 		j.Keys = append(j.Keys, pluginKeyJSON{Name: k.Name, Description: k.Help, Set: !slices.Contains(missing, k.Name)})
 	}
 	for _, t := range p.Tools {
-		j.Tools = append(j.Tools, pluginToolJSON{Name: t.Name, AgentName: t.AgentName, Description: t.Description, Schema: t.Schema, ReadOnly: t.ReadOnly, Allowed: t.Allowed, New: !t.Seen})
+		j.Tools = append(j.Tools, pluginToolJSON{Name: t.Name, AgentName: t.AgentName, Description: t.Description, Schema: t.Schema, ReadOnly: t.ReadOnly, Allowed: t.Allowed, New: !t.Seen, Skill: t.SkillName()})
 	}
 	switch {
 	case p.Problem != "":
 		j.State = "broken"
+	case p.Incomplete():
+		j.State, j.Problem = "broken", "its install did not finish: remove it and add it again"
 	case len(missing) > 0:
 		j.State = "keys"
 	case len(p.MissingSettings("")) > 0:
 		j.State = "settings"
-	case p.HasMCP() && len(p.Tools) == 0:
+	case !p.Started():
 		j.State = "check"
+	case len(p.Tools) == 0 && !p.HasChannel() && !p.HasTrigger():
+		j.State = "ready"
 	case p.ApprovedDigest == "":
 		j.State = "approve"
 	case p.ApprovedDigest != p.Digest:
@@ -195,7 +209,35 @@ func (s *Server) writePlugins(w http.ResponseWriter) {
 			may = append(may, proj{p.ID, p.Name})
 		}
 	}
-	writeJSON(w, map[string]any{"plugins": out, "projects": may, "programs": s.Plugins.Gates != nil, "calls_per_run": 100})
+	writeJSON(w, map[string]any{"plugins": out, "projects": may, "programs": s.Plugins.Gates != nil, "calls_per_run": 100, "list": publicList()})
+}
+
+// publicList is the list built into this Baton; a test keeps it valid.
+var publicList = sync.OnceValue(func() []plugins.Listed {
+	l, err := plugins.ParseIndex(pluginlist.Index)
+	if err != nil {
+		slog.Error("the public list of plugins cannot be read", "err", err)
+		return []plugins.Listed{}
+	}
+	return l
+})
+
+// pluginSkills returns the whole text of the plugin's skills, for the owner to read before they approve.
+func (s *Server) pluginSkills(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.who(r); !ok {
+		writeErr(w, http.StatusForbidden, errNotOwner)
+		return
+	}
+	p, ok := s.plugin(w, r)
+	if !ok {
+		return
+	}
+	skills, err := s.Plugins.Skills(p.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]any{"skills": skills})
 }
 
 // plugin reads {id}.
@@ -246,10 +288,6 @@ func (s *Server) pluginInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src := plugins.Source{Kind: req.Kind, Ref: strings.TrimSpace(req.Ref), Version: strings.TrimSpace(req.Version), Path: strings.Trim(strings.TrimSpace(req.Path), "/")}
-	if src.Kind != plugins.KindURL && s.Plugins.Gates == nil {
-		writeErr(w, http.StatusConflict, errors.New("plugins that are programs need the plugin slots of the server: run the installer once (deploy/README.md, Plugins)"))
-		return
-	}
 	var pkg plugins.Package
 	var err error
 	if src.Kind == plugins.KindGit {
@@ -267,6 +305,10 @@ func (s *Server) pluginInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if pkg.Manifest.Program() && s.Plugins.Gates == nil {
+		writeErr(w, http.StatusConflict, errors.New("plugins that are programs need the plugin slots of the server: run the installer once (deploy/README.md, Plugins)"))
 		return
 	}
 	p, err := s.Plugins.Install(pkg, who)
@@ -439,7 +481,7 @@ func (s *Server) pluginApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Plugins.Recheck(p.ID) // a part that lost its tick ends now
-	s.alertAsync("Baton: plugin approved", fmt.Sprintf("Baton: the plugin %s was approved by %s: %d tool(s), notifications %s, proposing tasks %s.", p.Manifest.Name, who, len(req.Tools), yesNo(req.Channel), yesNo(req.Trigger)))
+	s.alertAsync("Baton: plugin approved", fmt.Sprintf("Baton: the plugin %s was approved by %s: %d tool(s) or skill(s), notifications %s, proposing tasks %s.", p.Manifest.Name, who, len(req.Tools), yesNo(req.Channel), yesNo(req.Trigger)))
 	s.writePlugins(w)
 }
 

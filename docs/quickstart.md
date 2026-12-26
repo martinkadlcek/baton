@@ -26,7 +26,7 @@ Releases are on the repository's Releases page: one archive per system, `baton_<
 `SHA256SUMS` file, and a CycloneDX SBOM (`.cdx.json`) per archive.
 
 ```sh
-v=0.3.0; os=darwin; arch=arm64       # the version and your system
+v=0.4.0; os=darwin; arch=arm64       # the version and your system
 curl -fsSLO https://github.com/martinkadlcek/baton/releases/download/v$v/baton_${v}_${os}_${arch}.tar.gz
 curl -fsSLO https://github.com/martinkadlcek/baton/releases/download/v$v/SHA256SUMS
 grep " baton_${v}_${os}_${arch}.tar.gz\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)
@@ -110,8 +110,8 @@ bin/baton init ~/code/myproject
 
 `init` creates `BACKLOG.md` (if there is none), installs the pre-commit quality gate (`baton check --staged`), and tracks
 the project. Without a matching root it stops and prints the `[[roots]]` lines to add. Restart `baton serve` after editing
-the config. `bin/baton add --project myproject "first task"` or **New task** in the UI puts work on the backlog; see
-the format in the backlog section of the README.
+the config. `bin/baton add --project myproject "first task"` or **New task** in the UI puts work on the backlog; the
+format is in `kit/skills/backlog/SKILL.md`.
 
 ## 4. Run an agent (this is where money is spent)
 
@@ -230,5 +230,5 @@ launchd checks. A server that several people or a phone reach is the `server` ro
 
 ## Where to look next
 
-`README.md` (commands, configuration, safety model), `config.example.toml` (every configuration key with its default),
+[The manual](manual.md) (commands, configuration, safety), `config.example.toml` (every configuration key with its default),
 `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `CONTRIBUTING.md`.

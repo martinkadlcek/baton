@@ -1,6 +1,6 @@
 # Baton design overview
 
-A short map of how Baton is built. The README covers what it does and how to run it.
+A short map of how Baton is built. The [README](../README.md) says what it is for, the [manual](manual.md) how to run it.
 
 ## Shape
 
@@ -115,6 +115,7 @@ Every acting CLI command has a button where it belongs in the UI. These stay in 
 - `hooks install`: it edits `~/.claude/settings.json`.
 - `auth reset-totp` and `auth enroll`: a lost second factor must not be recoverable from the browser.
 - `dispatch tick`: debugging only.
+- `plugin new` and `check`: for the author of a plugin, in a folder on their own machine; `--run` runs it without the sandbox.
 - `satellite pair`: superseded by Add device.
 - Codex login on the server: it belongs to the runner user, which Baton cannot write to; the connector card shows the
   commands.

@@ -72,7 +72,11 @@ func (s *Server) pluginsAllowed(g Grant) bool {
 func (s *Server) addPlugins(srv *mcp.Server, g *grant) {
 	for _, t := range g.plugins {
 		name := t.AgentName
-		srv.AddTool(&mcp.Tool{Name: name, Description: "[Plugin the owner connected; what you send leaves Baton] " + t.Description, InputSchema: json.RawMessage(t.Schema),
+		about := "[Plugin the owner connected; what you send leaves Baton] "
+		if t.IsSkill() {
+			about = "[Guide the owner approved; read it when it fits the task] "
+		}
+		srv.AddTool(&mcp.Tool{Name: name, Description: about + t.Description, InputSchema: json.RawMessage(t.Schema),
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: t.ReadOnly}},
 			func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				res, _, _ := text(s.pluginCall(ctx, g, name, r.Params.Arguments))

@@ -92,3 +92,16 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.pl-listed {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pl-listed > div {
+  min-width: 0;
+}
+.pl-from {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

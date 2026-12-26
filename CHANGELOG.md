@@ -5,13 +5,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - Plugins (server role): give agents the tools of any MCP server, by its address, its npm or PyPI package or a git
   repository. Nothing is allowed until you approve the tools and the projects with your passkey; packages run in a
   sandbox without a network except the hosts you see, agents never see the plugin's keys, and a plugin that changes its
   tools is stopped. A plugin can also be a trigger that proposes held tasks on a schedule (example: new GitHub issues) or
-  a channel that carries Baton's notifications (example: Pushover). See `docs/plugins.md`. An existing server needs the installer run once (`deploy/README.md`).
+  a channel that carries Baton's notifications (example: Pushover). It can bring skills, guides your agents read when a
+  task fits, also straight from a repository that only has a `SKILL.md`, and routine templates that fill the form of a new
+  routine. The Plugins page shows a public list, and `baton plugin new` and `check` help you write one. See `docs/plugins.md`. An existing server needs the installer run once (`deploy/README.md`).
+
+### Changed
+
+- The README is one page. The reference moved to `docs/manual.md` and `docs/server.md`.
 
 ## [0.3.0] - 2026-12-25
 

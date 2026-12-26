@@ -6,7 +6,7 @@ test.skip(!process.env.BATON_SCREENSHOTS, "set BATON_SCREENSHOTS=1 (npm run scre
 
 const OUT = "../docs/screenshots";
 
-const VIEWS: { route: string; file: string; ready: string }[] = [
+const VIEWS: { route: string; file: string; ready: string; query?: string }[] = [
   { route: "network", file: "today", ready: "[data-testid=project-card]" },
   { route: "agents", file: "agents", ready: "main" },
   { route: "board", file: "board", ready: "main" },
@@ -15,12 +15,13 @@ const VIEWS: { route: string; file: string; ready: string }[] = [
   { route: "brain", file: "brain", ready: "main" },
   { route: "models", file: "models", ready: "main" },
   { route: "routines", file: "routines", ready: "main" },
+  { route: "plugins", file: "plugins", ready: "main h2", query: "&role=server&session=1" },
   { route: "autopilot", file: "autopilot", ready: "main" },
 ];
 
 for (const v of VIEWS) {
   test(`screenshot ${v.file}`, async ({ page }) => {
-    await page.goto(`/?mock=1#/${v.route}`);
+    await page.goto(`/?mock=1${v.query ?? ""}#/${v.route}`);
     await expect(page.locator(v.ready).first()).toBeVisible();
     await page.waitForLoadState("networkidle");
     await page.waitForTimeout(600);

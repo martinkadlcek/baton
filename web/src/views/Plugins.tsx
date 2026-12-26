@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api, type PluginInstall, type PluginKind, type PluginState, type PluginView, type PluginsView } from "../api";
+import { api, type PluginInstall, type PluginKind, type PluginListed, type PluginState, type PluginView, type PluginsView } from "../api";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { timeAgo, useQuery } from "../lib";
 import { withStepUp } from "../stepup";
@@ -19,6 +19,7 @@ const STATE: Record<PluginState, { label: string; status: string; next: string }
   broken: { label: "Stopped: a problem", status: "failing", next: "Baton could not use what it offers now. Check it again after its author has fixed it, or remove it." },
   off: { label: "Off", status: "unset", next: "Your approval is kept. Turn it on to use it again." },
   on: { label: "On", status: "ok", next: "" },
+  ready: { label: "Ready", status: "ok", next: "Nothing of it runs or reaches an agent by itself." },
 };
 
 const KINDS: { kind: PluginKind; label: string; ref: string; version?: string; hint: string }[] = [
@@ -30,9 +31,11 @@ const KINDS: { kind: PluginKind; label: string; ref: string; version?: string; h
     label: "Git repository",
     ref: "https://github.com/owner/plugin.git",
     version: "full 40-character commit id",
-    hint: "A repository with a baton-plugin.toml. It says itself which keys and addresses it needs; you see them before anything runs.",
+    hint: "A repository with a baton-plugin.toml or a SKILL.md. You see which keys and addresses it needs before anything runs.",
   },
 ];
+
+const OFFERS: Record<string, string> = { tools: "Tools for agents", tasks: "Proposes tasks", notifications: "Carries notifications", skills: "Guides for agents", routines: "Routine templates" };
 
 const words = (s: string) => s.split(/[\s,]+/).filter(Boolean);
 
@@ -73,13 +76,13 @@ function Add({ programs, act }: { programs: boolean; act: Act }) {
       <h2>Add a plugin</h2>
       <div className="pl-kinds" role="group" aria-label="Kind of plugin">
         {KINDS.map((x) => (
-          <button key={x.kind} type="button" className={`btn btn--sm${x.kind === kind ? " btn--primary" : ""}`} aria-pressed={x.kind === kind} disabled={!programs && x.kind !== "url"} onClick={() => setKind(x.kind)}>
+          <button key={x.kind} type="button" className={`btn btn--sm${x.kind === kind ? " btn--primary" : ""}`} aria-pressed={x.kind === kind} disabled={!programs && (x.kind === "npm" || x.kind === "pypi")} onClick={() => setKind(x.kind)}>
             {x.label}
           </button>
         ))}
       </div>
       <p className="ap-note muted">{k.hint}</p>
-      {!programs && <p className="ap-note muted">Packages and repositories need the plugin slots of the server: run Baton&apos;s installer there once.</p>}
+      {!programs && <p className="ap-note muted">Packages and other programs need the plugin slots of the server: run Baton&apos;s installer there once.</p>}
       <form className="pl-form" onSubmit={(e) => void submit(e)}>
         <label className="ap-field">
           <span>{kind === "url" || kind === "git" ? "Address" : "Package"}</span>
@@ -146,6 +149,86 @@ function Add({ programs, act }: { programs: boolean; act: Act }) {
         </p>
       )}
     </section>
+  );
+}
+
+/** The public list, built into Baton. Adding from it is the same as typing the address: nothing starts. */
+function PublicList({ view, act }: { view: PluginsView; act: Act }) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  if (view.list.length === 0) return null;
+  const add = async ({ offers, ...src }: PluginListed) => {
+    void offers; // only for show
+    setBusy(src.name);
+    setError(null);
+    try {
+      await act(() => api.installPlugin(src));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <section className="card ap-card" aria-label="Public list">
+      <h2>From the public list</h2>
+      <p className="ap-note muted">Baton checked only the format of these entries. Nobody vouches for their code.</p>
+      <ul className="pl-tools">
+        {view.list.map((l) => {
+          const have = view.plugins.some((p) => p.name === l.name);
+          return (
+            <li key={l.name} className="pl-listed">
+              <div>
+                <strong>{l.name}</strong> <span className="muted ap-note">{l.offers.map((o) => OFFERS[o] ?? o).join(", ")}</span>
+                <p className="ap-note pl-desc">{l.description}</p>
+                <p className="ap-note muted mono pl-from">
+                  {l.ref}
+                  {l.path && `, ${l.path}`}
+                </p>
+              </div>
+              <button type="button" className="btn btn--sm" disabled={have || busy !== ""} aria-label={have ? `${l.name} is added` : `Add ${l.name}`} onClick={() => void add(l)}>
+                {have ? "Added" : busy === l.name ? "Adding…" : "Add"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {error && (
+        <p className="error-note" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The whole text of one skill, read when it is opened. */
+function SkillText({ id, name }: { id: number; name: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="muted">Read it</summary>
+      {open && <SkillFiles id={id} name={name} />}
+    </details>
+  );
+}
+
+function SkillFiles({ id, name }: { id: number; name: string }) {
+  const q = useQuery(() => api.pluginSkills(id), [id]);
+  const s = q.data?.skills.find((x) => x.name === name);
+  if (q.error) return <p className="error-note">{q.error}</p>;
+  if (!s) return <p className="ap-note muted">{q.data ? "Its text is missing. Remove the plugin and add it again." : "Loading…"}</p>;
+  const files = Object.entries(s.files).sort(([a], [b]) => (a === "SKILL.md" ? -1 : b === "SKILL.md" ? 1 : a.localeCompare(b)));
+  return (
+    <>
+      {files.map(([file, text]) => (
+        <div key={file}>
+          <p className="ap-note mono">{file}</p>
+          <pre className="pl-schema">{text}</pre>
+        </div>
+      ))}
+      {s.left_out && <p className="ap-note muted">Agents do not get: {s.left_out.join(", ")}</p>}
+    </>
   );
 }
 
@@ -263,13 +346,18 @@ function Approve({ p, act }: { p: PluginView; act: Act }) {
   const [channel, setChannel] = useState(p.channel?.allowed ?? false);
   const [trigger, setTrigger] = useState(p.trigger?.allowed ?? false);
   const before = p.approved_at !== undefined;
+  const chosen = p.tools.filter((t) => picked.has(t.name));
+  const tools = chosen.filter((t) => !t.skill);
+  const skills = chosen.filter((t) => t.skill);
   const parts = [
-    picked.size > 0 && `${picked.size} ${picked.size === 1 ? "tool" : "tools"}`,
+    tools.length > 0 && `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`,
+    skills.length > 0 && `${skills.length} ${skills.length === 1 ? "guide" : "guides"}`,
     channel && "notifications",
     trigger && "tasks",
   ].filter(Boolean);
   const does = [
-    picked.size > 0 && `Agents in the projects you allow can then use ${[...picked].join(", ")}. Whatever an agent sends it leaves Baton, and that can include the project's code.`,
+    skills.length > 0 && `Agents in the projects you allow can then read ${skills.map((t) => t.skill).join(", ")} and follow it as advice.`,
+    tools.length > 0 && `Agents in the projects you allow can then use ${tools.map((t) => t.name).join(", ")}. Whatever an agent sends it leaves Baton, and that can include the project's code.`,
     channel && "Baton's notifications then go through it too; its author's program reads them. Those about work projects say only \"Open Baton\".",
     trigger && `It can then propose tasks in the projects you allow, at most ${p.trigger?.per_day ?? 0} a day. They stay held until you release them.`,
   ].filter(Boolean);
@@ -313,7 +401,7 @@ function Approve({ p, act }: { p: PluginView; act: Act }) {
                   })
                 }
               />
-              <span className="mono">{t.name}</span>
+              {t.skill ? <span>Guide: {t.skill}</span> : <span className="mono">{t.name}</span>}
               {before && t.new && (
                 <span className="pill" data-status="review">
                   New or changed
@@ -326,10 +414,14 @@ function Approve({ p, act }: { p: PluginView; act: Act }) {
               )}
             </label>
             {t.description && <p className="ap-note pl-desc">{t.description}</p>}
-            <details>
-              <summary className="muted">What it takes</summary>
-              <pre className="pl-schema">{t.schema}</pre>
-            </details>
+            {t.skill ? (
+              <SkillText id={p.id} name={t.skill} />
+            ) : (
+              <details>
+                <summary className="muted">What it takes</summary>
+                <pre className="pl-schema">{t.schema}</pre>
+              </details>
+            )}
           </li>
         ))}
       </ul>
@@ -344,7 +436,7 @@ function Approve({ p, act }: { p: PluginView; act: Act }) {
           confirmLabel="Approve"
           onConfirm={() => act(() => api.approvePlugin(p.id, p.digest, [...picked], channel, trigger))}
         />
-        {p.tools.length > 0 && <span className="muted ap-note">Descriptions are the plugin&apos;s own words.</span>}
+        {p.tools.length > 0 && <span className="muted ap-note">Descriptions are the plugin&apos;s own words.{skills.length < p.tools.filter((t) => t.skill).length && " Read a guide before you tick it."}</span>}
       </div>
     </div>
   );
@@ -367,10 +459,15 @@ function Card({ p, view, act, ask }: { p: PluginView; view: PluginsView; act: Ac
   };
   const decided = p.state === "on" || p.state === "off";
   const hasTools = p.command.length > 0 || p.kind === "url";
+  const forAgents = hasTools || p.tools.length > 0;
+  const program = p.tools.filter((t) => !t.skill);
+  const guides = p.tools.filter((t) => t.skill);
+  const allowed = (ts: typeof p.tools) => ts.filter((t) => t.allowed && !t.new).length;
   const perProject = p.settings.filter((s) => s.per_project);
   const inProjects = view.projects.filter((x) => p.projects.includes(x.id));
   const offers = [
-    p.tools.length > 0 && `${p.tools.length} ${p.tools.length === 1 ? "tool" : "tools"}, ${p.tools.filter((t) => t.allowed && !t.new).length} allowed`,
+    program.length > 0 && `${program.length} ${program.length === 1 ? "tool" : "tools"}, ${allowed(program)} allowed`,
+    guides.length > 0 && `${guides.length} ${guides.length === 1 ? "guide" : "guides"}, ${allowed(guides)} allowed`,
     p.channel && `notifications ${p.channel.allowed ? "allowed" : "not allowed"}`,
     p.trigger && `proposing tasks ${p.trigger.allowed ? "allowed" : "not allowed"}`,
   ].filter(Boolean);
@@ -457,9 +554,14 @@ function Card({ p, view, act, ask }: { p: PluginView; view: PluginsView; act: Ac
           <Try label="Send a test" ariaLabel={`Send a test through ${p.name}`} go={() => ask(() => api.tryPluginChannel(p.id))} said={() => "It took the message. Check that it arrived."} />
         </div>
       )}
-      {decided && (hasTools || p.trigger) && (
+      {p.routines.length > 0 && (
+        <p className="ap-note">
+          Routine templates: {p.routines.join(", ")}. Pick one under <a href="#/routines">Routines</a>, New routine.
+        </p>
+      )}
+      {decided && (forAgents || p.trigger) && (
         <fieldset className="pl-projects">
-          <legend>{!hasTools ? "Projects it may propose tasks in" : p.trigger ? "Projects whose agents may use it, and where it may propose tasks" : "Projects whose agents may use it"}</legend>
+          <legend>{!forAgents ? "Projects it may propose tasks in" : p.trigger ? "Projects whose agents may use it, and where it may propose tasks" : "Projects whose agents may use it"}</legend>
           {view.projects.length === 0 && <p className="ap-note muted">No project on this server can use plugins.</p>}
           {view.projects.map((x) => (
             <label key={x.id}>
@@ -547,7 +649,7 @@ export function Plugins() {
         <div>
           <h1>Plugins</h1>
           <p>
-            A plugin gives agents more tools, proposes tasks or carries notifications. It never sees your notes or repositories, and agents never see its keys. What an agent sends it does leave Baton. Tasks tagged
+            A plugin gives agents more tools and guides, proposes tasks or carries notifications. It never sees your notes or repositories, and agents never see its keys. What an agent sends it does leave Baton. Tasks tagged
             security or prod and work projects never get plugins.
           </p>
         </div>
@@ -565,6 +667,7 @@ export function Plugins() {
             ))}
           </ul>
         )}
+        <PublicList view={view} act={act} />
         <Add programs={view.programs} act={act} />
       </div>
     </div>

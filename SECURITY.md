@@ -23,7 +23,7 @@ a fix or a plan once the report is confirmed. Credit is given in the advisory un
 
 ## Scope
 
-The security model is summarised in the README ("Security model"). In scope are, among others: anything that lets a
+The security model is summarised in the [manual](docs/manual.md#safety). In scope are, among others: anything that lets a
 device token, a repository's contents or an agent start work, read or change a stored secret, push somewhere other
 than the configured Forgejo remote, bind a non-loopback address, or bypass the passkey session in the server role.
 Vulnerabilities in the agent CLIs themselves (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode) belong to their

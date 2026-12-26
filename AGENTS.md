@@ -1,7 +1,7 @@
 # Baton
 
 Orchestrator for coding-agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode) over the owner's repositories.
-Architecture: `docs/design.md`. User documentation: `README.md` and `docs/quickstart.md`; server runbook: `deploy/README.md`.
+Architecture: `docs/design.md`. User documentation: `README.md` (one page, keep it short), `docs/quickstart.md`, `docs/manual.md`, `docs/server.md`; server runbook: `deploy/README.md`.
 This file is the contributor guide for people and for coding agents working on this repository. `CONTRIBUTING.md` says how to
 send a change.
 

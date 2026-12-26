@@ -33,6 +33,16 @@ const PROJECTS = [
   { id: "p-shop", name: "shop", quiet: true },
 ];
 
+const TEMPLATES: RoutinesView["templates"] = [
+  {
+    plugin: "housekeeping",
+    input: {
+      name: "Outdated dependencies", kind: "report", project_id: "", schedule: { kind: "weekly", time: "07:00", weekday: 1 }, size: "s", model: "", instructions: "List the direct dependencies that are outdated, the worst first.",
+      ready_target: 0, max_new: 0, autostart: false, max_size: "m", cap_run_usd: 0, cap_day_usd: 0,
+    },
+  },
+];
+
 const run = (id: number, o: Partial<RoutineRun>): RoutineRun => ({
   id,
   state: "done",
@@ -197,7 +207,7 @@ export async function routinesRoute(method: string, p: string[], b: Record<strin
   const [, , id, sub] = p;
   if (satellite) throw new RoutinesMockError(404, "not found");
   if (method === "GET" && !id) {
-    const view: RoutinesView = { routines, projects: PROJECTS, passkey_needed: server };
+    const view: RoutinesView = { routines, projects: PROJECTS, passkey_needed: server, templates: server ? TEMPLATES : [] };
     return view;
   }
   if (id === "spread" && method === "GET") return spreadPlan();

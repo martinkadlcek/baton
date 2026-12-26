@@ -31,7 +31,7 @@ func TestParseManifest(t *testing.T) {
 	bad := map[string]string{
 		"unknown key":               good + "\nprivileged = true\n",
 		"unknown top key":           "root = true\n" + good,
-		"a part of a later version": good + "\n[[skill]]\ncommand = [\"./x\"]\n",
+		"a part of a later version": good + "\n[[engine]]\ncommand = [\"./x\"]\n",
 		"a trigger without every":   good + "\n[[trigger]]\ncommand = [\"./x\"]\n",
 		"name with capitals":        r(`"weather"`, `"Weather"`).Replace(good),
 		"name that is a path":       r(`"weather"`, `"../x"`).Replace(good),

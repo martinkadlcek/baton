@@ -1,0 +1,31 @@
+# The public list of plugins, shown in Baton under Settings, Plugins. Add yours with a pull request: see
+# "Publish it" in docs/plugins.md. Being listed means the format was checked. Nobody vouches for the code.
+#
+# Sorted by name. kind "git" wants the full commit in version (and the folder in path); "npm" and "pypi" want an exact
+# version and, if needed, hosts, keys and args; "url" may have keys and headers. A key's value never goes here.
+
+[[plugin]]
+name = "clock"
+description = "The current time and conversions between time zones, by the authors of MCP"
+offers = ["tools"]
+kind = "pypi"
+ref = "mcp-server-time"
+version = "2026.12.18"
+
+[[plugin]]
+name = "github-issues"
+description = "Proposes a held task for every new open issue of a GitHub repository"
+offers = ["tasks"]
+kind = "git"
+ref = "https://github.com/martinkadlcek/baton.git"
+version = "5a3a83b325e7b3d60ecce40c7f67f1cd1e393daf"
+path = "examples/plugins/github-issues"
+
+[[plugin]]
+name = "pushover"
+description = "Sends Baton's notifications to your phone through Pushover"
+offers = ["notifications"]
+kind = "git"
+ref = "https://github.com/martinkadlcek/baton.git"
+version = "5a3a83b325e7b3d60ecce40c7f67f1cd1e393daf"
+path = "examples/plugins/pushover"

@@ -81,10 +81,11 @@ test("a channel is tried with a test message", async ({ page }) => {
   await expect(c.getByRole("status")).toContainText("It took the message");
 });
 
-test("without slots only addresses can be added; a local Baton says where plugins run", async ({ page }) => {
+test("without slots packages cannot be added; a local Baton says where plugins run", async ({ page }) => {
   await page.goto("/?mock=1&role=server&session=1&noslots=1#/plugins");
   await expect(page.getByRole("button", { name: "npm package" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Address" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Git repository" })).toBeEnabled(); // it may hold only text
   await page.goto("/?mock=1#/plugins");
   await expect(page.getByText("Plugins run on a Baton server")).toBeVisible();
 });
@@ -94,4 +95,41 @@ test("the page fits a phone", async ({ page }) => {
   await page.goto(PAGE);
   await expect(card(page, "tickets")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("a guide can be read before it is ticked, and it starts nothing", async ({ page }) => {
+  await page.goto(PAGE);
+  const c = card(page, "housekeeping");
+  await expect(c.getByRole("button", { name: "Start housekeeping" })).toHaveCount(0);
+  await expect(c.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await c.getByText("Read it").click();
+  await expect(c.getByText("One dependency at a time.")).toBeVisible();
+  await expect(c.getByText("Agents do not get: logo.png")).toBeVisible();
+  await c.getByRole("checkbox", { name: "Guide: careful-upgrades" }).check();
+  await c.getByRole("button", { name: "Approve housekeeping" }).click();
+  const dlg = page.getByRole("dialog", { name: "Allow housekeeping?" });
+  await expect(dlg).toContainText("follow it as advice");
+  await expect(dlg).not.toContainText("leaves Baton");
+  await dlg.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(c.getByRole("group", { name: "Projects whose agents may use it" })).toBeVisible();
+});
+
+test("the public list adds a plugin once and allows it nothing", async ({ page }) => {
+  await page.goto(PAGE);
+  const list = page.getByRole("region", { name: "Public list" });
+  await expect(list).toContainText("Nobody vouches for their code");
+  await expect(list.getByRole("button", { name: "github-issues is added" })).toBeDisabled();
+  await list.getByRole("button", { name: "Add weather-list" }).click();
+  await expect(card(page, "weather-list").getByTestId("plugin-state")).toHaveText("Not started yet");
+  await expect(list.getByRole("button", { name: "weather-list is added" })).toBeDisabled();
+});
+
+test("a routine template fills the form and leaves the project to the owner", async ({ page }) => {
+  await page.goto("/?mock=1&role=server&session=1#/routines");
+  await page.getByRole("button", { name: "New routine" }).click();
+  const form = page.getByTestId("routine-form");
+  await form.getByLabel("Start from").selectOption({ label: "Outdated dependencies (housekeeping)" });
+  await expect(form.getByLabel("Name")).toHaveValue("Outdated dependencies");
+  await expect(form.getByLabel("Instructions")).toHaveValue(/worst first/);
+  await expect(form.getByLabel("Project")).toHaveValue("");
 });

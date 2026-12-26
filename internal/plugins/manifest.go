@@ -53,6 +53,9 @@ type Manifest struct {
 	MCP      []MCPServer `toml:"mcp" json:"mcp"`
 	Channels []Channel   `toml:"channel" json:"channels,omitempty"`
 	Triggers []Trigger   `toml:"trigger" json:"triggers,omitempty"`
+	// Skills and Routines are text; nothing of them runs.
+	Skills   []SkillRef        `toml:"skill" json:"skills,omitempty"`
+	Routines []RoutineTemplate `toml:"routine" json:"routines,omitempty"`
 }
 
 // Setting is a plain value; the plugin gets it as an environment variable of that name.
@@ -115,7 +118,7 @@ var (
 )
 
 // laterParts are parts of the design this Baton does not run yet.
-var laterParts = []string{"skill", "routine", "engine"}
+var laterParts = []string{"engine"}
 
 // reservedEnv are names a secret may not take: they steer the program loader, the proxy or the slot itself.
 func reservedEnv(n string) bool {
@@ -144,7 +147,7 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if un := md.Undecoded(); len(un) > 0 {
 		k := un[0]
 		if slices.Contains(laterParts, k[0]) {
-			return Manifest{}, fmt.Errorf("%s: [[%s]] is not supported by this version of Baton (only [[mcp]], [[channel]] and [[trigger]] are)", ManifestFile, k[0])
+			return Manifest{}, fmt.Errorf("%s: [[%s]] is not supported by this version of Baton", ManifestFile, k[0])
 		}
 		return Manifest{}, fmt.Errorf("%s: unknown key %q", ManifestFile, k.String())
 	}
@@ -160,12 +163,34 @@ func oneLine(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
 	}
-	for _, r := range s {
-		if !unicode.IsPrint(r) {
+	rs := []rune(s)
+	for i, r := range rs {
+		if !unicode.IsPrint(r) || invisible(r) && !styles(rs, i) {
 			return false
 		}
 	}
 	return true
+}
+
+// styles reports an emojiStyle that changes how the character before it looks: a symbol, or a keycap such as 1.
+func styles(rs []rune, i int) bool {
+	if rs[i] != emojiStyle || i == 0 {
+		return false
+	}
+	before := rs[i-1]
+	if before < 0x80 {
+		return strings.ContainsRune("0123456789#*", before) && i+1 < len(rs) && rs[i+1] == '\u20e3'
+	}
+	return unicode.IsSymbol(before) || unicode.IsPunct(before) || before == '\u2139' || before == '\u24c2'
+}
+
+// emojiStyle asks for the colourful form of the symbol before it; one after a symbol is ordinary text.
+const emojiStyle = '\ufe0f'
+
+// invisible are characters unicode calls printable although nothing is drawn: a text can carry a whole hidden
+// message in them.
+func invisible(r rune) bool {
+	return unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) || strings.ContainsRune("\u2800\U0001d159\U00013441\U00013442\U00016fe4", r)
 }
 
 // Validate checks a manifest, whether it came from a file or Baton wrote it.
@@ -234,12 +259,15 @@ func (m Manifest) validateParts(seen map[string]bool) error {
 		names[s.Name] = true
 	}
 	switch {
-	case len(m.MCP)+len(m.Channels)+len(m.Triggers) == 0:
-		return errors.New("want at least one part: [[mcp]], [[channel]] or [[trigger]]")
+	case len(m.MCP)+len(m.Channels)+len(m.Triggers)+len(m.Skills)+len(m.Routines) == 0:
+		return errors.New("want at least one part: [[mcp]], [[channel]], [[trigger]], [[skill]] or [[routine]]")
 	case len(m.MCP) > 1 || len(m.Channels) > 1 || len(m.Triggers) > 1:
-		return errors.New("want at most one part of each kind")
-	case m.Remote() && (len(m.Channels)+len(m.Triggers) > 0 || len(m.Settings) > 0):
-		return errors.New("an [[mcp]] address goes without other parts and settings")
+		return errors.New("want at most one [[mcp]], one [[channel]] and one [[trigger]]")
+	case m.Remote() && len(m.Channels)+len(m.Triggers)+len(m.Settings) > 0:
+		return errors.New("an [[mcp]] address goes without a channel, a trigger and settings")
+	}
+	if err := m.checkTexts(); err != nil {
+		return err
 	}
 	for _, c := range m.Channels {
 		if err := checkCommand("channel", c.Command); err != nil {

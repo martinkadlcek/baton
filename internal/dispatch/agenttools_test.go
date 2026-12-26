@@ -234,3 +234,14 @@ func TestRemoteBrainNote(t *testing.T) {
 		t.Fatalf("profile run tools %v prompt %q", req.AgentTools, req.Prompt)
 	}
 }
+
+// A guide is advice the agent may follow; what a plugin's tool answers never is.
+func TestAgentToolsPromptGuides(t *testing.T) {
+	guide := AgentToolsPrompt([]string{"p__house_upgrades"})
+	if !strings.Contains(guide, "a guide the owner approved") || !strings.Contains(guide, "these rules come first") {
+		t.Errorf("guide: %s", guide)
+	}
+	if tool := AgentToolsPrompt([]string{"p_house_upgrades"}); strings.Contains(tool, "a guide the owner approved") {
+		t.Errorf("a tool passes as a guide: %s", tool)
+	}
+}

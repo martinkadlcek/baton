@@ -68,7 +68,7 @@ user `baton-agent` in `baton-runner.service` (see "Agent isolation" below). Belo
 - Optional, to review runs in Forgejo (off by default): `forgejo_pulls = true` in the server's `config.toml` opens a
   pull request per run branch in review, at once for every run already there; webhooks and `on: pull_request`
   workflows react to them. Add `forgejo_reviewers = ["<your login>"]` to let your "Request changes" send a run back
-  (README, "Reviewing a run in Forgejo"; only for repos where everyone with write access is trusted). The token scopes
+  (`docs/server.md`, "Reviewing a run in Forgejo"; only for repos where everyone with write access is trusted). The token scopes
   of step 7 (`write:repository`, `read:user`) are enough.
 - A private backup repo **outside** `baton`: in a separate organisation or under your own user (for example
   `<owner>/baton-backups`), which the bot cannot administer and is not a member of. The VM writes to it with its own deploy

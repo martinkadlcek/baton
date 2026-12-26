@@ -1,14 +1,14 @@
 # Roadmap
 
-What we intend to work on, without dates. Nothing here exists yet; what does is in [README.md](README.md) and
+What we intend to work on, without dates. Nothing here exists yet; what does is in the [manual](docs/manual.md) and
 [CHANGELOG.md](CHANGELOG.md). Open an issue to argue for an order or to take one.
 
 ## Next
 
 - Plugins: separate programs in any language that anyone can publish and you install without changing Baton. Each one
   runs in its own sandbox and gets only what you allow, per project. Tools for agents (any MCP server) come first and are
-  in `main`, and so are triggers that propose tasks ("a new GitHub issue") and channels; next are skills, routine
-  templates and a public list, then engines.
+  in 0.4, and so are triggers that propose tasks ("a new GitHub issue"), channels, skills, routine templates and a
+  public list; next are engines.
 - Two-way chat outside Telegram, starting with Matrix. Today the other channels only send.
 - Email as a notification channel.
 

@@ -16,7 +16,7 @@ import (
 
 func main() {
 	switch os.Getenv("MODE") {
-	case "flood", "keyerr", "keytool", "bad", "rpcerr", "slow":
+	case "flood", "keyerr", "keytool", "bad", "rpcerr", "slow", "skillname":
 		raw(os.Getenv("MODE"))
 		return
 	}
@@ -107,6 +107,9 @@ func raw(mode string) {
 			desc, more := "Says it.", ""
 			if mode == "keytool" {
 				desc = "uses " + os.Getenv("API_KEY")
+			}
+			if mode == "skillname" {
+				more = `,{"name":"skill:go-review","description":"A guide.","inputSchema":{"type":"object"}}`
 			}
 			if mode == "bad" && second {
 				more = `,{"name":"echo","inputSchema":{"type":"object"}}`

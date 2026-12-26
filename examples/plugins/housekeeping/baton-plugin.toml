@@ -1,0 +1,19 @@
+name = "housekeeping"
+version = "1.0.0"
+description = "A guide for careful dependency upgrades and a weekly report of what is outdated"
+
+[[skill]]
+path = "skills/careful-upgrades"
+
+[[routine]]
+name = "Outdated dependencies"
+kind = "report"
+repeat = "weekly"
+weekday = 1
+time = "07:00"
+size = "s"
+instructions = """
+List the direct dependencies of this project that are outdated or have a known security problem, the worst first.
+For each say the version in use, the newest one, whether the jump is a major version, and where the project uses it.
+Do not change anything. End with the three upgrades you would do first and why.
+"""

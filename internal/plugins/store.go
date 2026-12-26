@@ -146,7 +146,7 @@ func (s *Store) Reserve(src Source, m Manifest, who string) (Plugin, error) {
 			return fmt.Errorf("a plugin named %s is installed already; remove it first", m.Name)
 		}
 		var slot sql.NullInt64
-		if !m.Remote() {
+		if m.Program() {
 			used := map[int64]bool{}
 			rows, err := tx.Query(`SELECT slot FROM plugins WHERE slot IS NOT NULL`)
 			if err != nil {
@@ -249,7 +249,7 @@ func (s *Store) Approve(id int64, digest string, tools []string, parts Parts, wh
 	if err != nil {
 		return err
 	}
-	if digest == "" || p.Digest != digest || p.HasMCP() && len(p.Tools) == 0 || parts.Channel && !p.HasChannel() || parts.Trigger && !p.HasTrigger() {
+	if digest == "" || p.Digest != digest || !p.Started() || p.Incomplete() || parts.Channel && !p.HasChannel() || parts.Trigger && !p.HasTrigger() {
 		return ErrChanged
 	}
 	for i, n := range tools {
